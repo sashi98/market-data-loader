@@ -13,7 +13,9 @@
 #                       JSON, escaped slashes included), matched on its URL-decoded URL.
 #   parse "next_data":  the answer is a Next.js page; its embedded __NEXT_DATA__ JSON is read like "json_files".
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
-#   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded).
+#   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
+#   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
+#            header (Axis).
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
 # link -- a regex (str.format template: write regex braces doubled, e.g. \d{{1,2}}) every candidate must match.
 # FIELDS: {month}="october", {Month}="October", {mon}="oct", {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
@@ -46,6 +48,9 @@
 #   Motilal Oswal -- one workbook a month, one sheet per scheme ("Scheme Portfolio Details October 2026.xlsx"), listed by
 #           the AEM search API search-documents.json (GET, category "month end portfolio"; also lists fortnightly
 #           files, which the title pattern leaves out).
+#   Axis -- one consolidated workbook a month, one sheet per scheme ("Monthly Portfolio 31-10-2026"), listed by POST
+#           /cms/get-scheme-documents {sdType yearMonthSchemeDocs, sdID sdMonthSchemePortfolio, year, month, schemeCode
+#           Consolidated}; needs the site's public token (POST {} to /cms/token -> data.token, sent as Authorization).
 
 SOURCES = [
     {
@@ -158,6 +163,23 @@ SOURCES = [
             "url_prefix": "https://www.motilaloswalmf.com",
         },
         "link": r"^scheme portfolio details {month},? {year}$",
+    },
+    {
+        "amc": "Axis Mutual Fund",
+        "listing": {
+            "url": "https://www.axismf.com/cms/get-scheme-documents",
+            "method": "POST",
+            "token": {"url": "https://www.axismf.com/cms/token", "json": {}, "path": ["data", "token"], "header": "Authorization"},
+            "headers": {"Accept": "application/json, text/plain, */*", "Origin": "https://www.axismf.com",
+                        "Referer": "https://www.axismf.com/statutory-disclosures"},
+            "json": {"sdType": "yearMonthSchemeDocs", "sdID": "sdMonthSchemePortfolio", "year": "{year}", "month": "{Month}",
+                     "schemeCode": "Consolidated"},
+            "parse": "json_files",
+            "files": ["data", "documentList"],
+            "title": ["documentName"],
+            "url_key": ["docuementURL"],
+        },
+        "link": r"^Monthly Portfolio \d{{1,2}}-{mm}-{year}$",
     },
 ]
 

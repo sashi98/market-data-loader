@@ -82,13 +82,27 @@ def find_files(listing, body, month_end, pattern):
     return out
 
 
+def _public_token(spec):
+    """A fund house's public (no login) API token, e.g. Axis: POST {} to /cms/token -> data.token."""
+    r = browser_post(spec["url"], headers={"Content-Type": "application/json"}, json=spec.get("json", {}), timeout=(15, 30))
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code} for the token at {spec['url']}")
+    tok = _dig(json.loads(r.content.decode("utf-8", errors="replace")), spec["path"])
+    if not tok:
+        raise RuntimeError(f"no token in the answer of {spec['url']}")
+    return spec.get("prefix", "") + str(tok)
+
+
 def _read_listing(listing):
     def once():
+        headers = dict(listing.get("headers") or {})
+        if listing.get("token"):
+            headers[listing["token"].get("header", "Authorization")] = _public_token(listing["token"])
         if listing.get("method", "GET").upper() == "POST":
-            r = browser_post(listing["url"], headers=listing.get("headers"), json=listing.get("json"),
+            r = browser_post(listing["url"], headers=headers, json=listing.get("json"),
                              data=listing.get("form"), timeout=(15, 60))
         else:
-            r = browser_get(listing["url"], headers=listing.get("headers"), timeout=(15, 60))
+            r = browser_get(listing["url"], headers=headers, timeout=(15, 60))
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code} for {listing['url']}")
         return r.content
