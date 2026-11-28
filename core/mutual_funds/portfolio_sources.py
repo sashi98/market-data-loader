@@ -9,6 +9,8 @@
 #   parse "hrefs":      the answer is HTML; every href is a candidate (matched on its URL-decoded URL).
 #   parse "json_files": the answer is JSON; `files` is the key path to the list, `title` / `url_key` the key paths of
 #                       one file's name and download URL (matched on the title).
+#   parse "urls":       every absolute .xlsx / .xls / .zip URL anywhere in the answer's text (e.g. inside embedded
+#                       JSON, escaped slashes included), matched on its URL-decoded URL.
 #   parse "next_data":  the answer is a Next.js page; its embedded __NEXT_DATA__ JSON is read like "json_files".
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded).
@@ -33,6 +35,17 @@
 #           Disclosures"; no login, but the site's own headers sourceUrl=DOWNLOADS / env=api and Accept:
 #           application/json are needed -- without Accept it answers its HTML page (probe 28-Nov-2026,
 #           tests/probe_icici_listing_READONLY.py). File URLs are relative to https://www.icicipruamc.com/blob.
+#   Mirae Asset -- one .xlsx per scheme (~100 a month), listed by POST JSON {"request": {"modulename":
+#           "portfolio_tab1", "pgno": 1, "pgsize": N}} to /AjaxService/GetDownloadsData (newest first; titles
+#           "Portfolio Details as on 31st October 2026 for <scheme>"); 300 rows reach back about three months.
+#   PPFAS -- one .xlsx per scheme on the disclosure page's own HTML ("PPFCF_PPFAS_Monthly_Portfolio_Report_October_31_
+#           2026.xlsx"); the combined "PPFAS_Monthly_Portfolio_Report_..." workbook repeats the same schemes, so only the
+#           per-scheme files are matched. Links carry a "?09112026" stamp, so a query string is allowed.
+#   Tata -- one workbook a month, one sheet per scheme ("Monthly Portfolio as on 31st October 2026....xlsx" -- file names
+#           vary: "(1)", dots), named in the page's embedded Drupal JSON (not in hrefs); value column "MKT VAL(Rs. Lacs)".
+#   Motilal Oswal -- one workbook a month, one sheet per scheme ("Scheme Portfolio Details October 2026.xlsx"), listed by
+#           the AEM search API search-documents.json (GET, category "month end portfolio"; also lists fortnightly
+#           files, which the title pattern leaves out).
 
 SOURCES = [
     {
@@ -96,6 +109,55 @@ SOURCES = [
             "url_prefix": "https://www.icicipruamc.com/blob",
         },
         "link": r"^Monthly Portfolio Disclosure {Month} {year}$",
+    },
+    {
+        "amc": "Mirae Asset Mutual Fund",
+        "listing": {
+            "url": "https://www.miraeassetmf.co.in/AjaxService/GetDownloadsData",
+            "method": "POST",
+            "headers": {"Accept": "application/json, text/javascript, */*", "X-Requested-With": "XMLHttpRequest",
+                        "Origin": "https://www.miraeassetmf.co.in", "Referer": "https://www.miraeassetmf.co.in/downloads/portfolio"},
+            "json": {"request": {"modulename": "portfolio_tab1", "pgno": 1, "pgsize": 300}},
+            "parse": "json_files",
+            "files": ["Data"],
+            "title": ["Title"],
+            "url_key": ["URL"],
+            "url_prefix": "https://www.miraeassetmf.co.in",
+        },
+        "link": r"^Portfolio Details as on \d{{1,2}}(st|nd|rd|th)? {Month},? {year} for ",
+    },
+    {
+        "amc": "PPFAS Mutual Fund",
+        "listing": {
+            "url": "https://amc.ppfas.com/downloads/portfolio-disclosure/",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/[A-Z]+_PPFAS_Monthly_Portfolio_Report_{Month}_\d{{1,2}}_{year}\.xlsx?(\?.*)?$",
+    },
+    {
+        "amc": "Tata Mutual Fund",
+        "listing": {
+            "url": "https://www.tatamutualfund.com/schemes-related/portfolio",
+            "method": "GET",
+            "parse": "urls",
+        },
+        "link": r"/Monthly Portfolio as on \d{{1,2}}(st|nd|rd|th)? {Month},? {year}[^/]*\.xlsx?$",
+    },
+    {
+        "amc": "Motilal Oswal Mutual Fund",
+        "listing": {
+            "url": "https://www.motilaloswalmf.com/content/aem-cloud-dept-backend-motilal-oswal/api/search-documents.json"
+                   "?year=&category=month%20end%20portfolio&month=&type=mf",
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/plain, */*", "Referer": "https://www.motilaloswalmf.com/downloads/scheme-portfolio-details"},
+            "parse": "json_files",
+            "files": ["results"],
+            "title": ["title"],
+            "url_key": ["path"],
+            "url_prefix": "https://www.motilaloswalmf.com",
+        },
+        "link": r"^scheme portfolio details {month},? {year}$",
     },
 ]
 

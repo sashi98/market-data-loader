@@ -20,6 +20,7 @@
 #   python mf_scheduler_main.py          # long-running scheduler
 #   python mf_scheduler_main.py --once   # one NAV run now, then exit (first test run)
 #   python mf_scheduler_main.py --portfolios 2026-10   # one-off: scheme portfolios of that month (TMT-MDL-US-0008)
+#   python mf_scheduler_main.py --portfolios 2026-10 --force   # same, reloading unchanged files too (after a reader fix)
 #   python mf_scheduler_main.py --backfill-days 365   # one-off: NAV history of the last N days (7-day chunks,
 #                                                     # resumable -- chunks already loaded are skipped), then exit
 #
@@ -144,7 +145,7 @@ def previous_month_end(today):
     return today.replace(day=1) - timedelta(days=1)
 
 
-def run_portfolio_step(env, month_end, only_missing=True):
+def run_portfolio_step(env, month_end, only_missing=True, force=False):
     """Scheme portfolios of month_end for every fund house in portfolio_sources (only those not loaded yet when
     only_missing). Logged as an MF_PORTFOLIO run with a coverage line."""
     missing = _with_conn(env, mfdb.missing_portfolio_tables)
@@ -161,7 +162,7 @@ def run_portfolio_step(env, month_end, only_missing=True):
     run_id = _with_conn(env, mfdb.start_run, mfdb.STEP_PORTFOLIO)
     logger.info(f"  Scheme portfolios of {month_end:%b-%Y}: {len(sources)} fund house(s) to load.")
     try:
-        summary = portfolio_loader.load_month(lambda: get_connection(env), month_end, sources)
+        summary = portfolio_loader.load_month(lambda: get_connection(env), month_end, sources, force=force)
         loaded = _with_conn(env, mfdb.portfolio_amcs_loaded, month_end)
         failed = [a for a, v in summary.items() if v["error"] and a not in loaded]
         msg = (f"{month_end:%Y-%m}: {len(loaded)} of {len(portfolio_sources.SOURCES)} fund houses loaded"
@@ -227,6 +228,8 @@ def backfill_history(env, days):
 def run():
     parser = argparse.ArgumentParser(description="Mutual fund scheduler (AMFI NAVs)")
     parser.add_argument("--once", action="store_true", help="One NAV run now, then exit.")
+    parser.add_argument("--force", action="store_true",
+                        help="With --portfolios: reload every file even when unchanged (after a reader fix).")
     parser.add_argument("--portfolios", default=None, metavar="YYYY-MM",
                         help="One-off: load every fund house's scheme portfolio of that month (reloads changed files), then exit.")
     parser.add_argument("--backfill-days", type=int, default=None,
@@ -250,7 +253,7 @@ def run():
             y, m = (int(x) for x in args.portfolios.split("-"))
             month_end = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1))
             wait_while_other_jobs_run(env)
-            run_portfolio_step(env, month_end, only_missing=False)
+            run_portfolio_step(env, month_end, only_missing=False, force=args.force)
             return
 
         if args.backfill_days:

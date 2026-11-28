@@ -20,6 +20,7 @@ from core.mutual_funds import persistence as mfdb
 
 logger = logging.getLogger("mf_portfolio_loader")
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_ANY_URL = re.compile(r"""https?://[^\s"'<>\\]+?\.(?:xlsx|xlsm|xls|zip)(?=[\s"'<>\\?#]|$)""", re.I)
 _HREF = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
 
 
@@ -55,6 +56,13 @@ def find_files(listing, body, month_end, pattern):
     if listing.get("parse", "hrefs") == "hrefs":
         base = listing.get("base") or listing["url"]
         return find_links(body.decode("utf-8", errors="replace"), base, pattern)
+    if listing["parse"] == "urls":   # file URLs anywhere in the page text, e.g. inside embedded JSON (Tata)
+        text = body.decode("utf-8", errors="replace").replace("\\/", "/")
+        out = []
+        for url in _ANY_URL.findall(text):
+            if pattern.search(unquote(url)) and url not in out:
+                out.append(url)
+        return out
     text = body.decode("utf-8", errors="replace")
     if listing["parse"] == "next_data":
         m = _NEXT_DATA.search(text)
@@ -109,9 +117,9 @@ def fetch_listing(source, month_end):
     return []
 
 
-def load_month(conn_factory, month_end, sources=None):
+def load_month(conn_factory, month_end, sources=None, force=False):
     """
-    conn_factory() -> a new DB connection (closed here). Returns {amc: {"files", "loaded", "unchanged", "failed",
+    conn_factory() -> a new DB connection (closed here). force=True reloads files even when unchanged (after a reader fix). Returns {amc: {"files", "loaded", "unchanged", "failed",
     "schemes", "holdings", "error"}}.
     """
     summary = {}
@@ -135,7 +143,7 @@ def load_month(conn_factory, month_end, sources=None):
                 sha = hashlib.sha256(content).hexdigest()
                 conn = conn_factory()
                 try:
-                    if mfdb.portfolio_file_unchanged(conn, amc, month_end, url, sha):
+                    if not force and mfdb.portfolio_file_unchanged(conn, amc, month_end, url, sha):
                         s["unchanged"] += 1
                         continue
                     schemes = portfolio_parser.parse_any(content, url)
