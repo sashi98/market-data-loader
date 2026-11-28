@@ -200,6 +200,40 @@ def test_motilal_name_after_statement_line_and_listing():
                    "Scheme%20Portfolio%20Details%20October%202026.xlsx"], got
 
 
+def test_axis_token_and_listing():
+    from core.mutual_funds import portfolio_loader as pl
+    oct26 = date(2026, 10, 31)
+    ax = next(s for s in ps.SOURCES if s["amc"] == "Axis Mutual Fund")
+    listing = ps.fill(ax["listing"], oct26)
+    assert listing["json"]["month"] == "October" and listing["json"]["year"] == "2026"
+    body = ('{"status":"success","data":{"documentList":['
+            '{"docuementURL":"https://www.axismf.com/1/5/Final_Monthly_Portfolio_31_10_2026_53a5.xlsx","documentName":"Monthly Portfolio 31-10-2026"},'
+            '{"docuementURL":"https://www.axismf.com/1/5/Weekly_Debt_Portfolios_30_Oct26.xlsx","documentName":"Weekly Debt Portfolios and Quants - 30Oct26"}]}}')
+    assert pl.find_files(listing, body.encode(), oct26, ps.link_pattern(ax, oct26)) == [
+        "https://www.axismf.com/1/5/Final_Monthly_Portfolio_31_10_2026_53a5.xlsx"]
+
+    class R:
+        status_code = 200
+        content = b'{"status":"success","data":{"token":"abc123"}}'
+    seen = {}
+
+    def fake_post(url, headers=None, json=None, data=None, timeout=None):
+        if url.endswith("/cms/token"):
+            return R()
+        seen.update(headers or {})
+
+        class L:
+            status_code = 200
+            content = body.encode()
+        return L()
+    orig = pl.browser_post
+    pl.browser_post = fake_post
+    try:
+        assert len(pl._read_listing(listing)) > 0 and seen["Authorization"] == "abc123", seen
+    finally:
+        pl.browser_post = orig
+
+
 def _xlsx_bytes(rows):
     import io
     import openpyxl
