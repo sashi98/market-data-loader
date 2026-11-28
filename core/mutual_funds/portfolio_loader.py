@@ -43,6 +43,19 @@ def _get(url, timeout=(15, 180)):
     return call_with_retry(once, on_retry=lambda n, e: logger.warning(f"    [retry {n}] {e}"))
 
 
+def _walk_dicts(obj, key):
+    """Every dict anywhere inside obj that has `key`."""
+    stack = [obj]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict):
+            if key in o:
+                yield o
+            stack.extend(o.values())
+        elif isinstance(o, list):
+            stack.extend(reversed(o))
+
+
 def _dig(obj, path):
     for k in path:
         obj = obj.get(k) if isinstance(obj, dict) else None
@@ -71,7 +84,14 @@ def find_files(listing, body, month_end, pattern):
         text = m.group(1)
     data = json.loads(text)
     out = []
-    for f in _dig(data, listing["files"]) or []:
+    if listing["files"] == "*":   # every object anywhere in the JSON that has the title key (Franklin: one 3 MB tree)
+        items = list(_walk_dicts(data, listing["title"][0]))
+    else:
+        items = _dig(data, listing["files"]) or []
+    where = listing.get("where") or {}
+    for f in items:
+        if any(str(f.get(k)) != str(v) for k, v in where.items()):
+            continue
         title, url = _dig(f, listing["title"]), _dig(f, listing["url_key"])
         if not (title and url and pattern.search(str(title).strip())):
             continue

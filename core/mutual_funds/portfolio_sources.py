@@ -16,6 +16,7 @@
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
+#   "files": "*" walks the whole JSON for objects with the title key; "where": {key: value} keeps only matching ones;
 #   "pages": N -- the URL has "{{page}}" (doubled braces: it survives the month fill) and pages 1..N are read until one
 #            adds no new file.
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
@@ -55,6 +56,10 @@
 #           Consolidated}; needs the site's public token (POST {} to /cms/token -> data.token, sent as Authorization).
 #   Canara Robeco -- one .xlsx per scheme (~27), server-rendered list filtered by ?filteryear=&filtermonth= and paged by
 #           &pagination=N (10 a page).
+#   Franklin Templeton -- one old binary .xls a month ("Monthly-Portfolio-ISIN-30-Oct-2026.xls", BIFF -> xlrd), listed in
+#           the 3 MB literature JSON /api/literature/v1/responseLitJson?type=report under id MONTHLY-PORTFOLIO-DSCLR
+#           (title "ISIN as on 30 October 2026" -- the last business day, not always the month's last date); the
+#           download URL is "/download" + literatureHref.
 
 SOURCES = [
     {
@@ -195,6 +200,21 @@ SOURCES = [
             "pages": 8,
         },
         "link": r"/wp-content/uploads/\d{{4}}/\d{{2}}/[^/]*{Month}-{year}\.xlsx$",
+    },
+    {
+        "amc": "Franklin Templeton Mutual Fund",
+        "listing": {
+            "url": "https://www.franklintempletonindia.com/api/literature/v1/responseLitJson?type=report",
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/plain, */*", "Referer": "https://www.franklintempletonindia.com/reports"},
+            "parse": "json_files",
+            "files": "*",
+            "where": {"id": "MONTHLY-PORTFOLIO-DSCLR"},
+            "title": ["dctermsTitle"],
+            "url_key": ["literatureHref"],
+            "url_prefix": "https://www.franklintempletonindia.com/download",
+        },
+        "link": r"^ISIN as on \d{{1,2}} {Month},? {year}$",
     },
 ]
 

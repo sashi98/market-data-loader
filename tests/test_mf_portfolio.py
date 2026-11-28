@@ -256,6 +256,19 @@ def test_canara_pages():
     assert len(got) == 3 and got[2].endswith("MD-Canara-Robeco-Mid-Cap-Fund-–-October-2026.xlsx"), got
 
 
+def test_franklin_walk_and_where():
+    from core.mutual_funds.portfolio_loader import find_files
+    oct26 = date(2026, 10, 31)
+    fr = next(s for s in ps.SOURCES if s["amc"] == "Franklin Templeton Mutual Fund")
+    body = ('{"FirstDropDown":[{"dataRecords":{"linkdata":['
+            '{"id":"FORTNIGHT-PORTFOLIO-DEBT-SCHEMES","dctermsTitle":"ISIN as on 30 October 2026","literatureHref":"/en-in/x/Fortnightly.xls"}]}},'
+            '{"dataRecords":{"linkdata":['
+            '{"id":"MONTHLY-PORTFOLIO-DSCLR","dctermsTitle":"ISIN as on 30 October 2026","literatureHref":"/en-in/monthly-portfolio-dsclr/2e3e/Monthly-Portfolio-ISIN-30-Oct-2026.xls"},'
+            '{"id":"MONTHLY-PORTFOLIO-DSCLR","dctermsTitle":"ISIN as on 30 September 2026","literatureHref":"/en-in/monthly-portfolio-dsclr/79c9/MF-Monthly-Portfolio-ISIN-30-Sep-2026.xlsx"}]}}]}')
+    got = find_files(ps.fill(fr["listing"], oct26), body.encode(), oct26, ps.link_pattern(fr, oct26))
+    assert got == ["https://www.franklintempletonindia.com/download/en-in/monthly-portfolio-dsclr/2e3e/Monthly-Portfolio-ISIN-30-Oct-2026.xls"], got
+
+
 def _xlsx_bytes(rows):
     import io
     import openpyxl
