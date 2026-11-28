@@ -234,6 +234,28 @@ def test_axis_token_and_listing():
         pl.browser_post = orig
 
 
+def test_canara_pages():
+    from core.mutual_funds import portfolio_loader as pl
+    oct26 = date(2026, 10, 31)
+    cr = next(s for s in ps.SOURCES if s["amc"] == "Canara Robeco Mutual Fund")
+    listing = ps.fill(cr["listing"], oct26)
+    assert listing["url"].endswith("?filteryear=2026&filtermonth=10&pagination={page}"), listing["url"]
+    base = "https://www.canararobeco.com/wp-content/uploads/2026/11/"
+    pages = {1: ["LC-–-Canara-Robeco-Large-Cap-Fund-–-October-2026.xlsx", "SC-–-Canara-Robeco-Small-Cap-Fund-–-October-2026.xlsx"],
+             2: ["MD-Canara-Robeco-Mid-Cap-Fund-–-October-2026.xlsx"], 3: []}
+
+    def fake_read(one):
+        n = int(one["url"].rsplit("=", 1)[1])
+        return "".join(f'<a href="{base}{f}">x</a>' for f in pages.get(n, [])).encode()
+    orig = pl._read_listing
+    pl._read_listing = fake_read
+    try:
+        got = pl._read_pages(listing, oct26, ps.link_pattern(cr, oct26))
+    finally:
+        pl._read_listing = orig
+    assert len(got) == 3 and got[2].endswith("MD-Canara-Robeco-Mid-Cap-Fund-–-October-2026.xlsx"), got
+
+
 def _xlsx_bytes(rows):
     import io
     import openpyxl
