@@ -202,6 +202,10 @@ def save_portfolio_file(conn, amc, month_end, url, sha, schemes):
                     """, [(scheme_id, month_end, h.isin, h.name, h.industry, h.quantity, h.market_value_lakhs, h.pct_of_aum)
                           for h in sp.holdings], page_size=1000)
                     n_hold += len(sp.holdings)
+            # a reloaded file whose scheme names were read differently (reader fix): drop this file's schemes that are
+            # no longer in it -- rebuilt from the same file, so nothing is lost (holdings go with them, FK cascade)
+            cur.execute("DELETE FROM mf_portfolio_scheme WHERE file_id = %s AND NOT (scheme_name = ANY(%s))",
+                        (file_id, [sp.scheme_name for sp in schemes]))
         conn.commit()
     except Exception as e:
         conn.rollback()

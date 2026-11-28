@@ -19,7 +19,9 @@ from decimal import Decimal, InvalidOperation
 
 EQUITY_ISIN = re.compile(r"^INE[A-Z0-9]{4}01[A-Z0-9]{3}$")
 _SCHEME_LABEL = re.compile(r"^\s*scheme\s*name\s*:?\s*$", re.I)
-_SKIP_TITLE = re.compile(r"portfolio (statement )?as on|back to index|mutual fund$|^\d+$|monthly portfolio", re.I)
+_SKIP_TITLE = re.compile(r"portfolio (statement )?as on|back to index|mutual fund\)?$|^\d+$|monthly portfolio|asset management|"
+                         r"registered office|\bcin\b|^\(", re.I)
+_STATEMENT = re.compile(r"portfolio (statement )?as on", re.I)
 _TRIM_NAME = re.compile(r"\s*\((an?\s+open[\s-]ended|an?\s+close[\s-]ended|erstwhile|formerly)[^)]*\)?.*$", re.I)
 
 
@@ -90,7 +92,7 @@ def _header_map(cells):
             m.setdefault("isin", i)
         elif "quantity" in t:
             m.setdefault("qty", i)
-        elif ("market" in t or "fair value" in t) and "value" in t:
+        elif ("market" in t or "fair value" in t or "mkt" in t) and ("value" in t or re.search(r"\bval\b", t)):
             m.setdefault("mv", i)
             m.setdefault("mv_unit", t)
         elif t.startswith("%") or "% to" in t or "% of" in t or "to net assets" in t or "to nav" in t or "to aum" in t:
@@ -114,11 +116,16 @@ def _unit_factor(header_text):
 def parse_rows(sheet_name, rows):
     """One sheet's rows (lists of cell values) -> SchemePortfolio, or None when the sheet has no holdings table."""
     title, scheme, hdr, header_at = None, None, None, None
+    seen_statement, stmt_title = False, None
     by_isin = {}
     max_pct, sum_pct = Decimal(0), Decimal(0)
     for idx, row in enumerate(rows):
         cells = list(row)
         if hdr is None:
+            m = _header_map(cells)
+            if m:
+                hdr, header_at = m, idx
+                continue
             texts = [c for c in cells if isinstance(c, str) and c.strip()]
             for j, c in enumerate(cells):
                 if isinstance(c, str) and _SCHEME_LABEL.match(c):
@@ -127,13 +134,14 @@ def parse_rows(sheet_name, rows):
                         scheme = nxt[0]
                 if isinstance(c, str) and c.strip().lower().startswith("scheme name") and ":" in c and c.split(":", 1)[1].strip():
                     scheme = c.split(":", 1)[1]
-            if title is None:
-                named = [x for x in texts if " " in x.strip()]
-                if named and not _SKIP_TITLE.search(named[0]) and not _SCHEME_LABEL.match(named[0]):
+            named = [x for x in texts if " " in x.strip()]
+            if named and not _SKIP_TITLE.search(named[0]) and not _SCHEME_LABEL.match(named[0]):
+                if title is None:
                     title = named[0]
-            m = _header_map(cells)
-            if m:
-                hdr, header_at = m, idx
+                if seen_statement and stmt_title is None:
+                    stmt_title = named[0]
+            if any(_STATEMENT.search(x) for x in texts):
+                seen_statement = True
             continue
         if "pct" in hdr and hdr["pct"] < len(cells):
             any_pct = _num(cells[hdr["pct"]])
@@ -165,7 +173,7 @@ def parse_rows(sheet_name, rows):
     if by_isin and Decimal(0) < max_pct <= Decimal("1.0001") and Decimal("0.9") <= sum_pct <= Decimal(10):   # fraction-style "% to NAV" (Nippon): 0.032 -> 3.2
         for h in by_isin.values():
             h.pct_of_aum = (h.pct_of_aum * 100).quantize(Decimal("0.0001"))
-    name = clean_scheme_name(scheme or title or sheet_name)
+    name = clean_scheme_name(scheme or stmt_title or title or sheet_name)
     if not name:
         return None
     return SchemePortfolio(name, scheme_type_of(name), sheet_name, list(by_isin.values()))

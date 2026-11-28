@@ -139,6 +139,67 @@ def test_icici_listing_relative_url():
                    "Monthly-Portfolio-Disclosure-October-2026.zip"], got
 
 
+def test_mirae_and_ppfas_links():
+    from core.mutual_funds.portfolio_loader import find_files
+    oct26 = date(2026, 10, 31)
+    mi = next(s for s in ps.SOURCES if s["amc"] == "Mirae Asset Mutual Fund")
+    body = ('{"Data":[{"Title":"Portfolio Details as on 31st October 2026 for Mirae Asset Large Cap Fund","URL":"/docs/default-source/portfolios/lc_oct2026.xlsx"},'
+            '{"Title":"Portfolio Details as on 30th September 2026 for Mirae Asset Large Cap Fund","URL":"/docs/default-source/portfolios/lc_sep2026.xlsx"}],'
+            '"DataCount":2,"ReturnCode":"0"}')
+    assert find_files(ps.fill(mi["listing"], oct26), body.encode(), oct26, ps.link_pattern(mi, oct26)) == [
+        "https://www.miraeassetmf.co.in/docs/default-source/portfolios/lc_oct2026.xlsx"]
+    pp_ = next(s for s in ps.SOURCES if s["amc"] == "PPFAS Mutual Fund")
+    base = "https://amc.ppfas.com/downloads/portfolio-disclosure/2026/"
+    html = "".join(f'<a href="{base}{f}">x</a>' for f in [
+        "PPFAS_Monthly_Portfolio_Report_October_31_2026.xls", "PPFCF_PPFAS_Monthly_Portfolio_Report_October_31_2026.xlsx",
+        "PPLF_PPFAS_Monthly_Portfolio_Report_October_31_2026.xlsx?09112026", "PPFCF_PPFAS_Monthly_Portfolio_Report_September_30_2026.xlsx"])
+    got = find_links(html, pp_["listing"]["url"], ps.link_pattern(pp_, oct26))
+    assert [g.rsplit("/", 1)[1].split("_")[0] for g in got] == ["PPFCF", "PPLF"], got
+    assert got[1].endswith("?09112026"), got
+
+
+def test_tata_urls_in_json_and_mkt_val_header():
+    from core.mutual_funds.portfolio_loader import find_files
+    oct26 = date(2026, 10, 31)
+    ta = next(s for s in ps.SOURCES if s["amc"] == "Tata Mutual Fund")
+    page = ('{"field_document_title":"Portfolio as on 31st October, 2026","field_media_document":'
+            '"https:\\/\\/www.tatamutualfund.com\\/system\\/files\\/2026-11\\/Monthly%20Portfolio%20as%20on%2031st%20October%202026....xlsx",'
+            '"x":"https://www.tatamutualfund.com/system/files/2026-10/Monthly%20Portfolio%20as%20on%2030th%20September%202026%20(1).xlsx",'
+            '"y":"https://www.tatamutualfund.com/system/files/2026-11/Debt%20Index%20Replication%20Factor.xlsx"}')
+    got = find_files(ps.fill(ta["listing"], oct26), page.encode(), oct26, ps.link_pattern(ta, oct26))
+    assert got == ["https://www.tatamutualfund.com/system/files/2026-11/Monthly%20Portfolio%20as%20on%2031st%20October%202026....xlsx"], got
+    rows = [["Index", "TATA SMALL CAP FUND"], [None, "Tata Small Cap Fund"], [None, "(An open ended equity scheme predominantly investing in small cap stocks)"],
+            [None, "NAME OF THE INSTRUMENT", "YIELD ( IN % )", "INDUSTRY", "ISIN CODE", "QUANTITY", "MKT VAL(Rs. Lacs)", "% to NAV"],
+            [None, "USHA MARTIN LTD", "NA", "Industrial Products", "INE228A01035", 11609989, 51768.94, 4.38],
+            [None, "EQUITY & EQUITY RELATED TOTAL", None, None, None, None, 1080683.93, 91.36]]
+    sp = pp.parse_rows("10", rows)
+    assert sp.scheme_name == "TATA SMALL CAP FUND" and sp.holdings[0].market_value_lakhs == Decimal("51768.94") and sp.holdings[0].pct_of_aum == Decimal("4.38"), sp
+
+
+def test_motilal_name_after_statement_line_and_listing():
+    rows = [["Back to Index"], ["Motilal Oswal Asset Management Company Limited"], ["(Investment Manager for Motilal Oswal Mutual Fund)"],
+            ["Registered Office: 10th Floor, Motilal Oswal Tower, Mumbai - 400 025."], ["   CIN: U67120MH2008PLC188186  Email: amc@x.com"],
+            ["MONTHLY PORTFOLIO STATEMENT AS ON OCTOBER 31, 2026"], ["Motilal Oswal Midcap Fund"],
+            ["(An open ended equity scheme predominantly investing in mid cap stocks)"],
+            ["Sr. No.", "Name of the Instrument", "ISIN", "Industry", "Quantity", "Market/Fair Value (Rs. in Lakhs)", "% to Net Assets", None, None, "Sector / Rating", "Percent"],
+            ["(A)", "Equity & Equity related", None, None, None, None, None, None, None, "Banks", 0.1037],
+            ["1", "Laurus Labs Limited", "INE947Q01028", "Pharmaceuticals", 100152, 2409.16, 2.97, None, None, "Retailing", 0.068],
+            [None, "Sub Total", None, None, None, 81026.41, 99.98]]
+    sp = pp.parse_rows("2", rows)
+    assert sp.scheme_name == "Motilal Oswal Midcap Fund", sp.scheme_name
+    assert sp.holdings[0].pct_of_aum == Decimal("2.97")
+    from core.mutual_funds.portfolio_loader import find_files
+    oct26 = date(2026, 10, 31)
+    mo = next(s for s in ps.SOURCES if s["amc"] == "Motilal Oswal Mutual Fund")
+    body = ('{"totalMatches":3,"results":['
+            '{"path":"/content/dam/motilal-mf/downloads/mf/month-end-portfolio/2026/nov/Scheme Portfolio Details October 2026.xlsx","title":"scheme portfolio details october 2026"},'
+            '{"path":"/content/dam/x/Fortnightly Portfolio Report 31st Oct 2026.xlsx","title":"fortnightly portfolio report 31st oct 2026"},'
+            '{"path":"/content/dam/x/Scheme Portfolio Details September 2026.xlsx","title":"scheme portfolio details september 2026"}]}')
+    got = find_files(ps.fill(mo["listing"], oct26), body.encode(), oct26, ps.link_pattern(mo, oct26))
+    assert got == ["https://www.motilaloswalmf.com/content/dam/motilal-mf/downloads/mf/month-end-portfolio/2026/nov/"
+                   "Scheme%20Portfolio%20Details%20October%202026.xlsx"], got
+
+
 def _xlsx_bytes(rows):
     import io
     import openpyxl
