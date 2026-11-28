@@ -15,7 +15,9 @@
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
-#            header (Axis).
+#            header (Axis);
+#   "pages": N -- the URL has "{{page}}" (doubled braces: it survives the month fill) and pages 1..N are read until one
+#            adds no new file.
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
 # link -- a regex (str.format template: write regex braces doubled, e.g. \d{{1,2}}) every candidate must match.
 # FIELDS: {month}="october", {Month}="October", {mon}="oct", {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
@@ -51,6 +53,8 @@
 #   Axis -- one consolidated workbook a month, one sheet per scheme ("Monthly Portfolio 31-10-2026"), listed by POST
 #           /cms/get-scheme-documents {sdType yearMonthSchemeDocs, sdID sdMonthSchemePortfolio, year, month, schemeCode
 #           Consolidated}; needs the site's public token (POST {} to /cms/token -> data.token, sent as Authorization).
+#   Canara Robeco -- one .xlsx per scheme (~27), server-rendered list filtered by ?filteryear=&filtermonth= and paged by
+#           &pagination=N (10 a page).
 
 SOURCES = [
     {
@@ -180,6 +184,17 @@ SOURCES = [
             "url_key": ["docuementURL"],
         },
         "link": r"^Monthly Portfolio \d{{1,2}}-{mm}-{year}$",
+    },
+    {
+        "amc": "Canara Robeco Mutual Fund",
+        "listing": {
+            "url": "https://www.canararobeco.com/documents/statutory-disclosures/scheme-dashboard/scheme-monthly-portfolio/"
+                   "?filteryear={year}&filtermonth={mm}&pagination={{page}}",
+            "method": "GET",
+            "parse": "hrefs",
+            "pages": 8,
+        },
+        "link": r"/wp-content/uploads/\d{{4}}/\d{{2}}/[^/]*{Month}-{year}\.xlsx$",
     },
 ]
 

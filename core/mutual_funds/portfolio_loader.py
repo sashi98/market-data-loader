@@ -109,6 +109,21 @@ def _read_listing(listing):
     return call_with_retry(once, on_retry=lambda n, e: logger.warning(f"    [retry {n}] {e}"))
 
 
+def _read_pages(listing, month_end, pattern):
+    """One listing's files; a listing with "pages": N has "{page}" in its URL and is read page 1..N until a page adds
+    no new file (Canara Robeco: 10 files a page)."""
+    if not listing.get("pages"):
+        return find_files(listing, _read_listing(listing), month_end, pattern)
+    out = []
+    for page in range(1, int(listing["pages"]) + 1):
+        one = dict(listing, url=listing["url"].replace("{page}", str(page)))
+        new = [u for u in find_files(one, _read_listing(one), month_end, pattern) if u not in out]
+        if not new:
+            break
+        out.extend(new)
+    return out
+
+
 def fetch_listing(source, month_end):
     """The month's file URLs of one fund house: its listing, then its fallback listing (if any) when the first one
     fails or has no file for the month. Raises when no listing could be read."""
@@ -117,7 +132,7 @@ def fetch_listing(source, month_end):
     error = None
     while listing:
         try:
-            links = find_files(listing, _read_listing(listing), month_end, pattern)
+            links = _read_pages(listing, month_end, pattern)
             if links or not listing.get("fallback"):
                 return links
         except Exception as e:  # noqa: BLE001
