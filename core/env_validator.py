@@ -81,10 +81,12 @@ def _parse_env_file(path):
     return values
 
 
-def load_and_validate_env():
+def load_and_validate_env(extra_required=()):
     """
     Loads config/.env and validates required keys.
     Returns a dict of the required key/value pairs on success.
+    extra_required: keys only this caller needs (e.g. the MF scheduler's DATA_MARKET_DATA_LOADER_MF_PORTFOLIO_DIR) --
+    checked and returned the same way, without making every other listener require them.
     Raises EnvValidationError with a clear message on failure.
     """
     if not ENV_FILE_PATH.exists():
@@ -96,7 +98,7 @@ def load_and_validate_env():
 
     missing = []
     resolved = {}
-    for key in REQUIRED_KEYS:
+    for key in list(REQUIRED_KEYS) + [k for k in extra_required if k not in REQUIRED_KEYS]:
         value = all_values.get(key)
         if not value:
             missing.append(key)
