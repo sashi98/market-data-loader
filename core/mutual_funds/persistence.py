@@ -75,6 +75,25 @@ def latest_loaded_nav_date(conn):
     return row[0] if row else None
 
 
+def covered_nav_dates(conn, start):
+    """Dates from `start` on that TMT has checked: every day inside a successfully loaded history chunk (holidays
+    included -- the chunk was fetched) and the NAV date of every successful daily file. Catch-up loads the rest."""
+    from datetime import date as _date, timedelta as _td
+    covered = set()
+    with conn.cursor() as cur:
+        cur.execute("SELECT step, message, latest_nav_date FROM mf_scheduler_run WHERE status = 'SUCCESS' "
+                    "AND step IN ('AMFI_NAV', %s) AND latest_nav_date >= %s", (STEP_HISTORY, start))
+        for step, message, to_date in cur.fetchall():
+            if step == STEP_HISTORY and message and message.startswith("from="):
+                d = _date.fromisoformat(message[5:15])
+                while d <= to_date:
+                    covered.add(d)
+                    d += _td(days=1)
+            elif to_date:
+                covered.add(to_date)
+    return covered
+
+
 def save_nav_file(conn, parsed, run_date):
     """
     Upserts fund houses, schemes and NAVs of one parsed file in one transaction. Returns counts. A scheme missing
