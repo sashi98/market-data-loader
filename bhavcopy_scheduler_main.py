@@ -219,6 +219,7 @@ from core.recompute import mode as recompute_mode
 from core.recompute import queue as recompute_queue
 from core.trading_calendar import compute_trading_date_range, TradingCalendarError
 from core.date_format import fmt_date, fmt_datetime
+from core.bcs_signal import notify_cycle_finished  # TMT-MDL-US-0007: tells the MF scheduler BCS is done
 from core import auth_client
 from runners.price_actions import (
     bhav_copy_d_unadjusted_price_runner, corporate_actions_runner,
@@ -1322,6 +1323,7 @@ def run():
                 cycle_id = _cycle_id_for(datetime.now(IST))
                 if cycle_id is not None:
                     _save_last_completed_cycle_id(env_values, cycle_id)
+                    notify_cycle_finished(env_values, cycle_id)
             return
 
         logger.info(f"Bhavcopy scheduler starting -- ONE run per cycle ({WINDOW_START_HOUR_IST:02d}:00-"
@@ -1363,6 +1365,7 @@ def run():
                 if ran_ok:
                     last_completed_cycle_id = cycle_id
                     _save_last_completed_cycle_id(env_values, cycle_id)
+                    notify_cycle_finished(env_values, cycle_id)
                     now_after_run = datetime.now(IST)
                     sleep_seconds = _seconds_until_next_window_open(now_after_run)
                     next_run_at = now_after_run + timedelta(seconds=sleep_seconds)

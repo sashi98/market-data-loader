@@ -69,6 +69,78 @@ def test_catch_up_first_fill_and_gaps():
     assert _catch_up(date(2026, 11, 26), date(2026, 11, 28)) == [(date(2026, 11, 27), date(2026, 11, 28))]  # Sat: Fri missing
 
 
+def _wait(states, signals, hour_seq):
+    """Runs wait_for_bcs with fake BCS state reads, fake signals and a fake clock."""
+    from core import bcs_signal as bs
+    orig = (bs.bcs_finished_since, bs.open_listener, bs.wait_for_signal, ms.datetime)
+    states, signals, hours = list(states), list(signals), list(hour_seq)
+
+    class FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            h = hours.pop(0) if len(hours) > 1 else hours[0]
+            return datetime(2026, 11, 30, h, 0, tzinfo=tz)
+
+    class Conn:
+        def close(self):
+            pass
+    bs.bcs_finished_since = lambda env, since: states.pop(0) if states else False
+    bs.open_listener = lambda env: Conn()
+    bs.wait_for_signal = lambda conn, secs: signals.pop(0) if signals else False
+    ms.datetime = FakeDT
+    try:
+        return ms.wait_for_bcs({}, datetime(2026, 11, 30, 17, 30, tzinfo=ms.IST))
+    finally:
+        bs.bcs_finished_since, bs.open_listener, bs.wait_for_signal, ms.datetime = orig
+
+
+def test_wait_for_bcs():
+    assert _wait([True], [], [18]) == "record"                       # BCS already done (or MF restarted after it)
+    assert _wait([False, False], [False, True], [18, 18, 18]) == "signal"   # waits, then the NOTIFY arrives
+    assert _wait([False, False, False], [False, False], [18, 19, 21]) == "fallback"   # no BCS by 21:00
+
+
+def test_bcs_finished_since_naive_timestamp():
+    from core import bcs_signal as bs
+
+    class Cur:
+        def __init__(self, v):
+            self.v = v
+
+        def execute(self, *a):
+            pass
+
+        def fetchone(self):
+            return (self.v,)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    class Conn:
+        def __init__(self, v):
+            self.v = v
+
+        def cursor(self):
+            return Cur(self.v)
+
+        def close(self):
+            pass
+    orig = bs.get_connection
+    since = datetime(2026, 11, 30, 17, 0, tzinfo=ms.IST)
+    try:
+        bs.get_connection = lambda env: Conn(datetime(2026, 11, 30, 18, 12))        # naive IST, today 18:12
+        assert bs.bcs_finished_since({}, since)
+        bs.get_connection = lambda env: Conn(datetime(2026, 11, 29, 18, 12))        # yesterday's cycle
+        assert not bs.bcs_finished_since({}, since)
+        bs.get_connection = lambda env: Conn(None)
+        assert not bs.bcs_finished_since({}, since)
+    finally:
+        bs.get_connection = orig
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
