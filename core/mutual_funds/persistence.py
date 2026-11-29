@@ -66,6 +66,15 @@ def stored_nav_date(conn):
     return row[0] if row else None
 
 
+def latest_loaded_nav_date(conn):
+    """Last NAV date TMT has complete: the newest successful daily file or history chunk (catch-up starts after it)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT MAX(latest_nav_date) FROM mf_scheduler_run WHERE step IN ('AMFI_NAV', %s) AND status = 'SUCCESS'",
+                    (STEP_HISTORY,))
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
 def save_nav_file(conn, parsed, run_date):
     """
     Upserts fund houses, schemes and NAVs of one parsed file in one transaction. Returns counts. A scheme missing
