@@ -41,32 +41,41 @@ def test_portfolio_months():
     assert ms.portfolio_months(date(2027, 1, 15)) == [date(2026, 12, 31), date(2026, 11, 30)]
 
 
-def _catch_up(last, today, has_history=True):
+def test_missing_nav_ranges():
+    d = date
+    covered = {d(2026, 11, 23), d(2026, 11, 24), d(2026, 11, 27)}
+    # Mon 23 .. Sun 29: Wed 25 + Thu 26 missing; weekend never counts
+    assert ms.missing_nav_ranges(covered, d(2026, 11, 23), d(2026, 11, 29)) == [(d(2026, 11, 25), d(2026, 11, 26))]
+    assert ms.missing_nav_ranges(set(), d(2026, 11, 28), d(2026, 11, 29)) == []
+    assert ms.missing_nav_ranges(set(), d(2026, 11, 27), d(2026, 12, 1)) == [(d(2026, 11, 27), d(2026, 12, 1))]
+
+
+def test_catch_up_resumes_interrupted_first_fill():
+    """Prod 29-Nov-2026: 6 of 53 chunks loaded, then a restart -- the next evening loads the rest, not nothing."""
+    today = date(2026, 11, 30)
+    start = today - timedelta(days=365)
+    covered = set()
+    d = start
+    while d <= start + timedelta(days=41):       # 6 chunks of 7 days
+        covered.add(d)
+        d += timedelta(days=1)
+    covered.add(date(2026, 11, 27))               # the daily file
     calls = []
     orig = (ms.backfill_range, ms._with_conn, ms.datetime)
 
     class FakeDT(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(today.year, today.month, today.day, 19, 0, tzinfo=tz)
-
+            return datetime(2026, 11, 30, 19, 0, tzinfo=tz)
     ms.backfill_range = lambda env, s, e: calls.append((s, e))
-    ms._with_conn = lambda env, fn, *a: ({("2026-01-01", "2026-01-07")} if has_history else set())
+    ms._with_conn = lambda env, fn, *a: covered
     ms.datetime = FakeDT
     try:
-        ms.catch_up_nav({}, last)
+        ms.catch_up_nav({})
     finally:
         ms.backfill_range, ms._with_conn, ms.datetime = orig
-    return calls
-
-
-def test_catch_up_first_fill_and_gaps():
-    mon = date(2026, 11, 30)
-    assert _catch_up(None, mon) == [(mon - timedelta(days=365), mon)]                 # empty database
-    assert _catch_up(date(2026, 11, 27), mon, has_history=False) == [(mon - timedelta(days=365), mon)]
-    assert _catch_up(date(2026, 11, 27), mon) == []                                   # Fri loaded, Mon evening: nothing missed
-    assert _catch_up(date(2026, 11, 24), mon) == [(date(2026, 11, 25), mon)]          # laptop off Wed-Fri
-    assert _catch_up(date(2026, 11, 26), date(2026, 11, 28)) == [(date(2026, 11, 27), date(2026, 11, 28))]  # Sat: Fri missing
+    assert calls and calls[0][0] > start + timedelta(days=41) and calls[0][1] == date(2026, 11, 26), calls
+    assert len(calls) == 1
 
 
 def _wait(states, signals, hour_seq):

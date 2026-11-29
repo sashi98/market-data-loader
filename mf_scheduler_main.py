@@ -19,8 +19,10 @@
 # cycle completion as the durable fallback, re-checked every 5 min). If BCS has not finished by 21:00 (stopped, late
 # exchange files) the MF run starts anyway -- still never while BCS or enrichment is running.
 # Catch-up, so nothing depends on the laptop being on every evening:
-#   - missed days: any NAV dates after the last one loaded are fetched from AMFI's history download (7-day chunks);
-#   - first run on an empty database: one year of NAV history, and the last two published months of scheme portfolios;
+#   - NAV history: every weekday of the last year not yet covered (by a daily file or a loaded history chunk) is fetched
+#     from AMFI's history download in 7-day chunks -- an empty database, an interrupted first fill and days missed
+#     while the laptop was off are the same case, resumed every evening until complete;
+#   - first run on an empty database: also the last two published months of scheme portfolios;
 #   - scheme portfolios: the latest published month (last month from the 11th, else the month before) and the month
 #     before it, for every fund house not loaded yet -- once per evening, so a failing fund house is not retried every
 #     30 minutes. Same file twice = no change.
@@ -260,25 +262,42 @@ def backfill_history(env, days):
     backfill_range(env, end - timedelta(days=days), end)
 
 
-def catch_up_nav(env, last):
-    """Missed NAV dates (laptop off, holidays away): everything after the last loaded NAV date up to today comes from
-    AMFI's history download; on an empty database, FIRST_FILL_DAYS of history. Run after the day's file (schemes first:
-    history only adds NAVs of schemes TMT knows). `last` = the last loaded NAV date BEFORE this evening's daily file
-    (read before it -- the day's file alone would hide the days missed before it)."""
+def missing_nav_ranges(covered, start, end):
+    """Weekdays in [start, end] not in `covered`, grouped into contiguous ranges (each later split into 7-day chunks)."""
+    ranges, cur_from, prev = [], None, None
+    d = start
+    while d <= end:
+        missing = d.weekday() < 5 and d not in covered
+        if missing and cur_from is None:
+            cur_from = d
+        if not missing and d.weekday() < 5 and cur_from is not None:
+            ranges.append((cur_from, prev))
+            cur_from = None
+        if missing:
+            prev = d
+        d += timedelta(days=1)
+    if cur_from is not None:
+        ranges.append((cur_from, prev))
+    return ranges
+
+
+def catch_up_nav(env):
+    """NAV history for the last FIRST_FILL_DAYS: every weekday not yet covered (by a daily file or a loaded history
+    chunk) is fetched from AMFI's history download -- an empty database, an interrupted first fill (container restarted
+    mid back-fill, 29-Nov-2026 in prod) and days missed while the laptop was off are all the same case. Run after the
+    day's file (schemes first: history only adds NAVs of schemes TMT knows). Up to yesterday: today's NAVs come from
+    the daily file."""
     today = datetime.now(IST).date()
-    if last is None:
-        logger.info(f"  First run on this database -- loading {FIRST_FILL_DAYS} days of NAV history.")
-        backfill_range(env, today - timedelta(days=FIRST_FILL_DAYS), today)
+    start, end = today - timedelta(days=FIRST_FILL_DAYS), today - timedelta(days=1)
+    covered = _with_conn(env, mfdb.covered_nav_dates, start)
+    ranges = missing_nav_ranges(covered, start, end)
+    if not ranges:
         return
-    has_history = _with_conn(env, mfdb.done_history_chunks)
-    if not has_history:
-        logger.info(f"  No NAV history yet -- loading {FIRST_FILL_DAYS} days.")
-        backfill_range(env, today - timedelta(days=FIRST_FILL_DAYS), today)
-        return
-    gap_from = last + timedelta(days=1)
-    if _last_weekday(today - timedelta(days=1)) >= gap_from:
-        logger.info(f"  Catching up missed NAV dates {fmt_date(gap_from)} -> {fmt_date(today)} from AMFI's history.")
-        backfill_range(env, gap_from, today)
+    days = sum((b - a).days + 1 for a, b in ranges)
+    logger.info(f"  NAV history: {len(ranges)} gap(s) in the last {FIRST_FILL_DAYS} days ({days} days) -- loading them "
+                f"from AMFI's history.")
+    for frm, to in ranges:
+        backfill_range(env, frm, to)
 
 
 def backfill_range(env, start, end):
@@ -399,11 +418,10 @@ def run():
                 logger.info(f"  MF scheduler -- evening run for NAVs of {fmt_date(expected)} ({fmt_datetime(datetime.now(IST))})")
                 logger.info("=" * 60)
                 got = stored
-                last_before = _with_conn(env, mfdb.latest_loaded_nav_date)
                 if stored is None or stored < expected:
                     got = run_nav_step(env)
                 try:
-                    catch_up_nav(env, last_before)
+                    catch_up_nav(env)
                 except Exception as e:  # noqa: BLE001 -- the next run retries the missing chunks
                     logger.error(f"  [FAILED] NAV catch-up: {e}")
                 if portfolios_done_on != today:      # once per evening: latest two published months, missing fund houses
