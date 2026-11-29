@@ -1,7 +1,7 @@
 # mf_scheduler_main.py -- TMT-MDL-US-0007
 #
 # Mutual fund scheduler ("MFS"), the BCS of mutual funds. Own long-running process (own container), like
-# bhavcopy_scheduler_main.py. Every evening from 22:30 IST (AMFI publishes the day's NAVs late evening) it downloads
+# bhavcopy_scheduler_main.py. Every evening from 17:30 IST (after BCS; AMFI publishes the day's NAVs late evening) it downloads
 # AMFI's NAVAll.txt -- every scheme of every Indian fund house with its NAV -- and upserts mf_amc / mf_scheme / mf_nav
 # (core/mutual_funds). Each run is logged in mf_scheduler_run for the Mutual Funds page's status card.
 #
@@ -12,10 +12,15 @@
 #   - no data loss / self-recovery (TMT-MDL-US-0006): the download retries and waits out internet loss; the file is
 #     saved in one transaction; a run killed mid-way is marked ABANDONED at startup and simply redone.
 #
-# Window: 22:30 -> 02:00 IST. Inside it, a run is repeated every 30 min until the file carries the expected NAV date
-# (today on a weekday, else the last weekday); after 02:00 whatever was loaded stands (holiday / late AMFI) and the
-# next evening catches up. Same file twice = no change.
-#
+# Window: 17:30 -> 23:59 IST, every evening the laptop is on (prod runs on Sashikant's laptop, which is off at night --
+# 29-Nov-2026). Inside it, a run is repeated every 30 min until the file carries the expected NAV date (before 21:00 the
+# last weekday before today, from 21:00 today if a weekday -- AMFI publishes the day's NAVs around 21:00-23:00).
+# Catch-up, so nothing depends on the laptop being on every evening:
+#   - missed days: any NAV dates after the last one loaded are fetched from AMFI's history download (7-day chunks);
+#   - first run on an empty database: one year of NAV history, and the last two published months of scheme portfolios;
+#   - scheme portfolios: the latest published month (last month from the 11th, else the month before) and the month
+#     before it, for every fund house not loaded yet -- once per evening, so a failing fund house is not retried every
+#     30 minutes. Same file twice = no change.
 # Usage:
 #   python mf_scheduler_main.py          # long-running scheduler
 #   python mf_scheduler_main.py --once   # one NAV run now, then exit (first test run)
@@ -49,25 +54,32 @@ logger = logging.getLogger("mf_scheduler_main")
 
 IST = timezone(timedelta(hours=5, minutes=30))
 STEP_NAV = "AMFI_NAV"
-WINDOW_START = (22, 30)          # IST
-WINDOW_END_HOUR = 2              # IST, next morning
+WINDOW_START = (17, 30)          # IST -- after BCS (opens 17:00); laptop is on in the evening
+WINDOW_END = (23, 59)            # IST, same day (no overnight window: the laptop is off at night)
+SAME_DAY_NAV_FROM_HOUR = 21      # from 21:00 the day's own NAVs are expected (AMFI publishes ~21:00-23:00)
+FIRST_FILL_DAYS = 365            # NAV history loaded on the first run against an empty database
 RETRY_SECONDS = 30 * 60
 BUSY_WAIT_SECONDS = 5 * 60
 MIN_SCHEMES = 5000               # a real NAVAll.txt has ~15k scheme options; fewer = an error page, not data
 
 
-def expected_nav_date(now):
-    """NAV date a complete file should carry for the window that `now` belongs to: that evening if a weekday, else
-    the last weekday before it. The window opened at 22:30 on day D (or on D-1 when now is before 02:00)."""
-    d = now.date() if now.hour >= WINDOW_START[0] - 1 else now.date() - timedelta(days=1)
+def _last_weekday(d):
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d
 
 
+def expected_nav_date(now):
+    """NAV date a complete file should carry now: today (a weekday) from 21:00, else the last weekday before today."""
+    if now.hour >= SAME_DAY_NAV_FROM_HOUR and now.weekday() < 5:
+        return now.date()
+    return _last_weekday(now.date() - timedelta(days=1))
+
+
 def in_window(now):
     start = now.replace(hour=WINDOW_START[0], minute=WINDOW_START[1], second=0, microsecond=0)
-    return now >= start or now.hour < WINDOW_END_HOUR
+    end = now.replace(hour=WINDOW_END[0], minute=WINDOW_END[1], second=59, microsecond=0)
+    return start <= now <= end
 
 
 def seconds_until_window(now):
@@ -75,6 +87,13 @@ def seconds_until_window(now):
     if now >= start:
         start += timedelta(days=1)
     return max(60, (start - now).total_seconds())
+
+
+def portfolio_months(today):
+    """The two months whose scheme portfolios should be in TMT: the latest published (last month from the 11th --
+    SEBI's deadline is the 10th -- else the month before) and the month before it (for month-on-month change)."""
+    latest = previous_month_end(today) if today.day >= PORTFOLIO_FROM_DAY else previous_month_end(previous_month_end(today))
+    return [latest, previous_month_end(latest)]
 
 
 def _with_conn(env, fn, *args):
@@ -195,13 +214,38 @@ HISTORY_PAUSE_SECONDS = 3
 
 
 def backfill_history(env, days):
+    """--backfill-days N: the last N days (see backfill_range)."""
+    end = date.today()
+    backfill_range(env, end - timedelta(days=days), end)
+
+
+def catch_up_nav(env, last):
+    """Missed NAV dates (laptop off, holidays away): everything after the last loaded NAV date up to today comes from
+    AMFI's history download; on an empty database, FIRST_FILL_DAYS of history. Run after the day's file (schemes first:
+    history only adds NAVs of schemes TMT knows). `last` = the last loaded NAV date BEFORE this evening's daily file
+    (read before it -- the day's file alone would hide the days missed before it)."""
+    today = datetime.now(IST).date()
+    if last is None:
+        logger.info(f"  First run on this database -- loading {FIRST_FILL_DAYS} days of NAV history.")
+        backfill_range(env, today - timedelta(days=FIRST_FILL_DAYS), today)
+        return
+    has_history = _with_conn(env, mfdb.done_history_chunks)
+    if not has_history:
+        logger.info(f"  No NAV history yet -- loading {FIRST_FILL_DAYS} days.")
+        backfill_range(env, today - timedelta(days=FIRST_FILL_DAYS), today)
+        return
+    gap_from = last + timedelta(days=1)
+    if _last_weekday(today - timedelta(days=1)) >= gap_from:
+        logger.info(f"  Catching up missed NAV dates {fmt_date(gap_from)} -> {fmt_date(today)} from AMFI's history.")
+        backfill_range(env, gap_from, today)
+
+
+def backfill_range(env, start, end):
     """
     One-off NAV history back-fill (for 1M / 3M / 1Y returns and the NAV chart): AMFI's history download in 7-day
     chunks, oldest first, NAVs only (schemes come from the daily file). Each chunk is one transaction and logged as a
     run; a restarted back-fill skips chunks already loaded (power cut / shutdown safe).
     """
-    end = date.today()
-    start = end - timedelta(days=days)
     done = _with_conn(env, mfdb.done_history_chunks)
     chunks, d = [], start
     while d <= end:
@@ -279,9 +323,11 @@ def run():
             run_nav_step(env)
             return
 
-        logger.info(f"MF scheduler starting -- AMFI NAVs every evening {WINDOW_START[0]:02d}:{WINDOW_START[1]:02d}-"
-                    f"{WINDOW_END_HOUR:02d}:00 IST, retried every {RETRY_SECONDS // 60} min until the day's NAVs are in. "
-                    f"Ctrl+C to stop.")
+        logger.info(f"MF scheduler starting -- every evening {WINDOW_START[0]:02d}:{WINDOW_START[1]:02d}-"
+                    f"{WINDOW_END[0]:02d}:{WINDOW_END[1]:02d} IST: AMFI NAVs (retried every {RETRY_SECONDS // 60} min until the "
+                    f"day's NAVs are in), missed NAV dates caught up from AMFI's history, scheme portfolios of the latest two "
+                    f"published months. Ctrl+C to stop.")
+        portfolios_done_on = None
         try:
             while True:
                 now = datetime.now(IST)
@@ -297,19 +343,28 @@ def run():
                     logger.warning(f"  DB not reachable ({e}) -- retrying in {RETRY_SECONDS // 60} min.")
                     time.sleep(RETRY_SECONDS)
                     continue
-                if stored is not None and stored >= expected:
+                today = now.date()
+                if stored is not None and stored >= expected and portfolios_done_on == today:
                     secs = seconds_until_window(now)
                     logger.info(f"  NAVs of {fmt_date(expected)} already loaded -- next run in {round(secs / 3600, 1)} h.")
                     time.sleep(secs)
                     continue
                 wait_while_other_jobs_run(env)
                 logger.info("=" * 60)
-                logger.info(f"  MF scheduler -- AMFI NAV run for {fmt_date(expected)} ({fmt_datetime(datetime.now(IST))})")
+                logger.info(f"  MF scheduler -- evening run for NAVs of {fmt_date(expected)} ({fmt_datetime(datetime.now(IST))})")
                 logger.info("=" * 60)
-                got = run_nav_step(env)
-                today = datetime.now(IST).date()
-                if today.day >= PORTFOLIO_FROM_DAY:      # last month's portfolios, until every fund house is in
-                    run_portfolio_step(env, previous_month_end(today))
+                got = stored
+                last_before = _with_conn(env, mfdb.latest_loaded_nav_date)
+                if stored is None or stored < expected:
+                    got = run_nav_step(env)
+                try:
+                    catch_up_nav(env, last_before)
+                except Exception as e:  # noqa: BLE001 -- the next run retries the missing chunks
+                    logger.error(f"  [FAILED] NAV catch-up: {e}")
+                if portfolios_done_on != today:      # once per evening: latest two published months, missing fund houses
+                    for month_end in portfolio_months(today):
+                        run_portfolio_step(env, month_end)
+                    portfolios_done_on = today
                 if got is not None and got >= expected:
                     continue  # loaded; the next loop iteration sleeps until tomorrow's window
                 logger.info(f"  NAVs of {fmt_date(expected)} not complete yet (file has {fmt_date(got) if got else 'nothing new'}) "

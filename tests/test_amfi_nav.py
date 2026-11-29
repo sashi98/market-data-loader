@@ -92,16 +92,17 @@ def test_asset_classes():
 
 
 def test_scheduler_window_and_expected_date():
+    # 29-Nov-2026: evening window 17:30-23:59 (prod runs on a laptop that is off at night); details in test_mf_scheduler.py
     import mf_scheduler_main as m
     ist = timezone(timedelta(hours=5, minutes=30))
     fri_2245 = datetime(2026, 11, 27, 22, 45, tzinfo=ist)
     assert m.in_window(fri_2245) and m.expected_nav_date(fri_2245) == date(2026, 11, 27)
     sat_0100 = datetime(2026, 11, 28, 1, 0, tzinfo=ist)
-    assert m.in_window(sat_0100) and m.expected_nav_date(sat_0100) == date(2026, 11, 27)
+    assert not m.in_window(sat_0100)                                  # no overnight window
     sat_2245 = datetime(2026, 11, 28, 22, 45, tzinfo=ist)
     assert m.expected_nav_date(sat_2245) == date(2026, 11, 27)        # weekend -> Friday's NAVs
     noon = datetime(2026, 11, 28, 12, 0, tzinfo=ist)
-    assert not m.in_window(noon) and m.seconds_until_window(noon) == 10.5 * 3600
+    assert not m.in_window(noon) and m.seconds_until_window(noon) == 5.5 * 3600
 
 
 HISTORY = """Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date
