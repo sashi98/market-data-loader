@@ -269,6 +269,27 @@ def test_franklin_walk_and_where():
     assert got == ["https://www.franklintempletonindia.com/download/en-in/monthly-portfolio-dsclr/2e3e/Monthly-Portfolio-ISIN-30-Oct-2026.xls"], got
 
 
+def test_original_file_kept():
+    import hashlib
+    import os
+    import tempfile
+    from core.mutual_funds import portfolio_loader as pl
+    oct26 = date(2026, 10, 31)
+    with tempfile.TemporaryDirectory() as d:
+        url = "https://files.hdfcfund.com/s3fs-public/2026-11/Monthly%20HDFC%20Value%20Fund%20-%2031%20October%202026.xlsx?v=1"
+        data = b"PK-first"
+        sha = hashlib.sha256(data).hexdigest()
+        path = pl.save_original(d, "HDFC Mutual Fund", oct26, url, data, sha)
+        assert path == os.path.join(d, "2026-10", "HDFC Mutual Fund", "Monthly HDFC Value Fund - 31 October 2026.xlsx"), path
+        assert open(path, "rb").read() == data
+        data2 = b"PK-second"
+        pl.save_original(d, "HDFC Mutual Fund", oct26, url, data2, hashlib.sha256(data2).hexdigest())
+        assert open(path, "rb").read() == data2 and not os.path.exists(path + ".part")
+        assert pl.save_original(None, "x", oct26, url, data, sha) is None
+        p2 = pl.archive_name("ICICI Prudential Mutual Fund", oct26, "https://x/api/download", "abcdef1234567890")
+        assert p2.endswith(os.path.join("ICICI Prudential Mutual Fund", "download_abcdef123456.bin")), p2
+
+
 def _xlsx_bytes(rows):
     import io
     import openpyxl

@@ -30,6 +30,7 @@
 import argparse
 import hashlib
 import logging
+import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -138,6 +139,18 @@ def run_nav_step(env):
         return None
 
 
+MF_PORTFOLIO_DIR_KEY = "DATA_MARKET_DATA_LOADER_MF_PORTFOLIO_DIR"   # every downloaded portfolio file is kept here
+
+
+def resolve_data_dir(configured):
+    """.env data paths are container paths (/opt/tmt/data/...). In the container /opt/tmt/config exists and the path is
+    used as is (mounted to the env's data/ folder); run locally (dev on Windows) the same path is mapped to this
+    checkout's own folder (<env root>/data/...), so dev's files land in track-my-trade-dev\\data, not D:\\opt."""
+    prefix = "/opt/tmt/"
+    if configured.startswith(prefix) and not os.path.isdir("/opt/tmt/config"):
+        from core.env_validator import ENV_FILE_PATH
+        return str(ENV_FILE_PATH.parent.parent.joinpath(*configured[len(prefix):].split("/")))
+    return configured
 PORTFOLIO_FROM_DAY = 11          # SEBI: fund houses publish the month's portfolio by the 10th of the next month
 
 
@@ -162,7 +175,8 @@ def run_portfolio_step(env, month_end, only_missing=True, force=False):
     run_id = _with_conn(env, mfdb.start_run, mfdb.STEP_PORTFOLIO)
     logger.info(f"  Scheme portfolios of {month_end:%b-%Y}: {len(sources)} fund house(s) to load.")
     try:
-        summary = portfolio_loader.load_month(lambda: get_connection(env), month_end, sources, force=force)
+        summary = portfolio_loader.load_month(lambda: get_connection(env), month_end, sources, force=force,
+                                             archive_dir=resolve_data_dir(env[MF_PORTFOLIO_DIR_KEY]))
         loaded = _with_conn(env, mfdb.portfolio_amcs_loaded, month_end)
         failed = [a for a, v in summary.items() if v["error"] and a not in loaded]
         msg = (f"{month_end:%Y-%m}: {len(loaded)} of {len(portfolio_sources.SOURCES)} fund houses loaded"
@@ -238,7 +252,7 @@ def run():
 
     with start_run_logging("mf_scheduler_main"):
         try:
-            env = load_and_validate_env()
+            env = load_and_validate_env(extra_required=(MF_PORTFOLIO_DIR_KEY,))
         except EnvValidationError as e:
             logger.error(f"[FAILED] {e}")
             sys.exit(1)

@@ -8,6 +8,7 @@
 import hashlib
 import io
 import json
+import os
 import logging
 import re
 from html import unescape
@@ -166,9 +167,47 @@ def fetch_listing(source, month_end):
     return []
 
 
-def load_month(conn_factory, month_end, sources=None, force=False):
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def archive_name(amc, month_end, url, sha):
+    """Relative path of a downloaded file in the archive: <YYYY-MM>/<fund house>/<file name from the URL>
+    (unsafe characters replaced; the file's checksum prefix added when the URL has no usable name)."""
+    house = _UNSAFE.sub("_", amc).strip(" ._") or "unknown"
+    name = unquote(url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1])
+    name = _UNSAFE.sub("_", name).strip(" ._")[:180]
+    if not name or "." not in name:
+        name = f"{name or 'file'}_{sha[:12]}.bin"
+    return os.path.join(f"{month_end:%Y-%m}", house, name)
+
+
+def save_original(archive_dir, amc, month_end, url, content, sha):
+    """Keeps the downloaded file as it came (TMT-MDL-US-0008: original kept for audit / re-reading). Written to a
+    temp name and renamed, so a half-written file is never left under the real name; a file already there with the
+    same content is left alone, a changed one is replaced. Never raises -- the database load does not depend on it."""
+    if not archive_dir:
+        return None
+    path = os.path.join(archive_dir, archive_name(amc, month_end, url, sha))
+    try:
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() == sha:
+                    return path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(content)
+        os.replace(tmp, path)
+        return path
+    except OSError as e:
+        logger.warning(f"    could not keep a copy of {os.path.basename(path)} -- {e}")
+        return None
+
+
+def load_month(conn_factory, month_end, sources=None, force=False, archive_dir=None):
     """
-    conn_factory() -> a new DB connection (closed here). force=True reloads files even when unchanged (after a reader fix). Returns {amc: {"files", "loaded", "unchanged", "failed",
+    conn_factory() -> a new DB connection (closed here). force=True reloads files even when unchanged (after a reader fix).
+    archive_dir: where each downloaded file is also kept (DATA_MARKET_DATA_LOADER_MF_PORTFOLIO_DIR); None = not kept. Returns {amc: {"files", "loaded", "unchanged", "failed",
     "schemes", "holdings", "error"}}.
     """
     summary = {}
@@ -190,6 +229,7 @@ def load_month(conn_factory, month_end, sources=None, force=False):
             try:
                 content = _get(url)
                 sha = hashlib.sha256(content).hexdigest()
+                save_original(archive_dir, amc, month_end, url, content, sha)
                 conn = conn_factory()
                 try:
                     if not force and mfdb.portfolio_file_unchanged(conn, amc, month_end, url, sha):
