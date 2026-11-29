@@ -15,6 +15,9 @@
 # Window: 17:30 -> 23:59 IST, every evening the laptop is on (prod runs on Sashikant's laptop, which is off at night --
 # 29-Nov-2026). Inside it, a run is repeated every 30 min until the file carries the expected NAV date (before 21:00 the
 # last weekday before today, from 21:00 today if a weekday -- AMFI publishes the day's NAVs around 21:00-23:00).
+# Start: on the "BCS finished" signal (core/bcs_signal.py -- Postgres NOTIFY bcs_cycle_finished, plus BCS's recorded
+# cycle completion as the durable fallback, re-checked every 5 min). If BCS has not finished by 21:00 (stopped, late
+# exchange files) the MF run starts anyway -- still never while BCS or enrichment is running.
 # Catch-up, so nothing depends on the laptop being on every evening:
 #   - missed days: any NAV dates after the last one loaded are fetched from AMFI's history download (7-day chunks);
 #   - first run on an empty database: one year of NAV history, and the last two published months of scheme portfolios;
@@ -42,6 +45,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from core.db_client import get_connection, DbConnectionError
 from core.env_validator import load_and_validate_env, EnvValidationError
+from core import bcs_signal
 from core.logging_setup import start_run_logging
 from core.retry import call_with_retry
 from core.browser_identity import browser_get
@@ -57,6 +61,9 @@ STEP_NAV = "AMFI_NAV"
 WINDOW_START = (17, 30)          # IST -- after BCS (opens 17:00); laptop is on in the evening
 WINDOW_END = (23, 59)            # IST, same day (no overnight window: the laptop is off at night)
 SAME_DAY_NAV_FROM_HOUR = 21      # from 21:00 the day's own NAVs are expected (AMFI publishes ~21:00-23:00)
+BCS_CYCLE_START = (17, 0)        # IST -- BCS's evening cycle opens; a completion at/after this is "today's"
+BCS_FALLBACK_HOUR = 21           # IST -- no BCS signal by then: run anyway
+SIGNAL_WAIT_SECONDS = 5 * 60     # re-check BCS's recorded completion this often while waiting for the signal
 FIRST_FILL_DAYS = 365            # NAV history loaded on the first run against an empty database
 RETRY_SECONDS = 30 * 60
 BUSY_WAIT_SECONDS = 5 * 60
@@ -87,6 +94,40 @@ def seconds_until_window(now):
     if now >= start:
         start += timedelta(days=1)
     return max(60, (start - now).total_seconds())
+
+
+def wait_for_bcs(env, now):
+    """Waits for today's BCS cycle to finish: the NOTIFY signal, or BCS's recorded completion (re-checked every 5 min --
+    a NOTIFY sent while this process was down is lost). Returns how the wait ended: 'signal', 'record' or 'fallback'
+    (21:00 passed without BCS finishing)."""
+    since = now.replace(hour=BCS_CYCLE_START[0], minute=BCS_CYCLE_START[1], second=0, microsecond=0)
+    listener = None
+    try:
+        while True:
+            try:
+                if bcs_signal.bcs_finished_since(env, since):
+                    logger.info("  BCS has finished this evening's cycle -- starting the MF run.")
+                    return "record"
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"  Could not read BCS's cycle state ({e}) -- waiting for its signal.")
+            current = datetime.now(IST)
+            if current.hour >= BCS_FALLBACK_HOUR:
+                logger.info(f"  No 'BCS finished' signal by {BCS_FALLBACK_HOUR:02d}:00 -- starting the MF run anyway "
+                            f"(it still never runs while BCS is running).")
+                return "fallback"
+            if listener is None:
+                listener = bcs_signal.open_listener(env)
+                logger.info(f"  Waiting for BCS to finish this evening's cycle (signal '{bcs_signal.CHANNEL}'; checked "
+                            f"every {SIGNAL_WAIT_SECONDS // 60} min; runs anyway at {BCS_FALLBACK_HOUR:02d}:00).")
+            if bcs_signal.wait_for_signal(listener, SIGNAL_WAIT_SECONDS):
+                logger.info("  'BCS finished' signal received -- starting the MF run.")
+                return "signal"
+    finally:
+        if listener is not None:
+            try:
+                listener.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def portfolio_months(today):
@@ -328,6 +369,7 @@ def run():
                     f"day's NAVs are in), missed NAV dates caught up from AMFI's history, scheme portfolios of the latest two "
                     f"published months. Ctrl+C to stop.")
         portfolios_done_on = None
+        bcs_waited_on = None
         try:
             while True:
                 now = datetime.now(IST)
@@ -349,6 +391,9 @@ def run():
                     logger.info(f"  NAVs of {fmt_date(expected)} already loaded -- next run in {round(secs / 3600, 1)} h.")
                     time.sleep(secs)
                     continue
+                if bcs_waited_on != today:          # first run of the evening: after BCS's signal
+                    wait_for_bcs(env, now)
+                    bcs_waited_on = today
                 wait_while_other_jobs_run(env)
                 logger.info("=" * 60)
                 logger.info(f"  MF scheduler -- evening run for NAVs of {fmt_date(expected)} ({fmt_datetime(datetime.now(IST))})")
