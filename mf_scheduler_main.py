@@ -85,6 +85,16 @@ def expected_nav_date(now):
     return _last_weekday(now.date() - timedelta(days=1))
 
 
+def seconds_until_next_check(now):
+    """After the expected NAVs are in: before 21:00 on a weekday, wait until 21:00 -- the day's own NAVs are expected from
+    then (TMT-MDL-BUG-0019: it used to sleep until tomorrow's window, so each day's NAVs came a day late); else until
+    tomorrow's window."""
+    if now.weekday() < 5 and now.hour < SAME_DAY_NAV_FROM_HOUR:
+        at = now.replace(hour=SAME_DAY_NAV_FROM_HOUR, minute=0, second=0, microsecond=0)
+        return max(60, (at - now).total_seconds())
+    return seconds_until_window(now)
+
+
 def in_window(now):
     start = now.replace(hour=WINDOW_START[0], minute=WINDOW_START[1], second=0, microsecond=0)
     end = now.replace(hour=WINDOW_END[0], minute=WINDOW_END[1], second=59, microsecond=0)
@@ -406,8 +416,9 @@ def run():
                     continue
                 today = now.date()
                 if stored is not None and stored >= expected and portfolios_done_on == today:
-                    secs = seconds_until_window(now)
-                    logger.info(f"  NAVs of {fmt_date(expected)} already loaded -- next run in {round(secs / 3600, 1)} h.")
+                    secs = seconds_until_next_check(now)
+                    logger.info(f"  NAVs of {fmt_date(expected)} already loaded -- next check at "
+                                f"{fmt_datetime(now + timedelta(seconds=secs))} ({round(secs / 3600, 1)} h).")
                     time.sleep(secs)
                     continue
                 if bcs_waited_on != today:          # first run of the evening: after BCS's signal
