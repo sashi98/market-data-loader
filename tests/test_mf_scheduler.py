@@ -156,3 +156,15 @@ if __name__ == "__main__":
             fn()
             print("PASS", name)
     print("all passed")
+
+
+def test_next_check_waits_for_the_same_day_navs_at_21():
+    """TMT-MDL-BUG-0019: prod 01-Dec 18:58 loaded 30-Nov's NAVs, then slept until 02-Dec 17:30 -- 01-Dec's NAVs a day late."""
+    tue_1858 = datetime(2026, 12, 1, 18, 58, tzinfo=ms.IST)
+    assert ms.seconds_until_next_check(tue_1858) == (2 * 60 + 2) * 60     # 18:58 -> 21:00
+    tue_2130 = datetime(2026, 12, 1, 21, 30, tzinfo=ms.IST)       # day's NAVs in -> tomorrow's window
+    assert ms.seconds_until_next_check(tue_2130) == ms.seconds_until_window(tue_2130)
+    sat_1900 = datetime(2026, 12, 5, 19, 0, tzinfo=ms.IST)        # weekend: no same-day NAVs
+    assert ms.seconds_until_next_check(sat_1900) == ms.seconds_until_window(sat_1900)
+    # after 21:00 the expected date moves to today, so the loop runs the NAV step again
+    assert ms.expected_nav_date(tue_2130) == date(2026, 12, 1)
