@@ -50,6 +50,9 @@ REQUIRED_KEYS = [
     "MDL_MODE_OF_RECOMPUTE_RSI14D",
     "MDL_MODE_OF_RECOMPUTE_RSI14W",
     "MDL_MODE_OF_RECOMPUTE_RSI14M",
+    "MDL_MODE_OF_RECOMPUTE_MA_DAILY",      # TMT-MDL-US-0005-004 (MA 9 / 50 / 200 per timeframe)
+    "MDL_MODE_OF_RECOMPUTE_MA_WEEKLY",
+    "MDL_MODE_OF_RECOMPUTE_MA_MONTHLY",
 ]
 
 # market-data-loader/core/env_validator.py -> market-data-loader/ -> app/ -> track-my-trade/

@@ -357,7 +357,7 @@ def _run_for_one_exchange(env_values, config, exchange, start_date, end_date, mo
                 # Hand the rebuilt stocks on to this timeframe's RSI before forgetting them here.
                 downstream = recompute_queue.DOWNSTREAM_OF_ROLLUP.get(target)
                 if downstream:
-                    recompute_queue.enqueue(conn, exchange, [downstream], queued,
+                    recompute_queue.enqueue(conn, exchange, list(downstream), queued,
                                             detail=f"{label} rollup {fmt_date(end_date)}")
                 recompute_queue.clear(conn, exchange, target, queued.keys())
             except recompute_queue.RecomputeQueueError as e:
