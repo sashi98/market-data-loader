@@ -292,6 +292,10 @@ MODE_OF_RECOMPUTE_STEP_BY_INDICATOR = {
     "rsi14d": recompute_mode.RSI14D,
     "rsi14w": recompute_mode.RSI14W,
     "rsi14m": recompute_mode.RSI14M,
+    # TMT-MDL-US-0005-004: moving averages, one setting per timeframe
+    "ma9d": recompute_mode.MA_DAILY, "ma50d": recompute_mode.MA_DAILY, "ma200d": recompute_mode.MA_DAILY,
+    "ma9w": recompute_mode.MA_WEEKLY, "ma50w": recompute_mode.MA_WEEKLY, "ma200w": recompute_mode.MA_WEEKLY,
+    "ma9m": recompute_mode.MA_MONTHLY, "ma50m": recompute_mode.MA_MONTHLY, "ma200m": recompute_mode.MA_MONTHLY,
 }
 
 RUNNERS = {
@@ -1031,7 +1035,10 @@ def check_and_process(env_values):
                     f"weekly rollup={mode_weekly_rollup}, monthly rollup={mode_monthly_rollup}, "
                     f"rsi14d={recompute_mode.mode_of_recompute(env_values, recompute_mode.RSI14D)}, "
                     f"rsi14w={recompute_mode.mode_of_recompute(env_values, recompute_mode.RSI14W)}, "
-                    f"rsi14m={recompute_mode.mode_of_recompute(env_values, recompute_mode.RSI14M)}")
+                    f"rsi14m={recompute_mode.mode_of_recompute(env_values, recompute_mode.RSI14M)}, "
+                    f"ma daily={recompute_mode.mode_of_recompute(env_values, recompute_mode.MA_DAILY)}, "
+                    f"ma weekly={recompute_mode.mode_of_recompute(env_values, recompute_mode.MA_WEEKLY)}, "
+                    f"ma monthly={recompute_mode.mode_of_recompute(env_values, recompute_mode.MA_MONTHLY)}")
 
         logger.info("\nSTEP 4 -- Price Adjustment Runner")
         for exchange in EXCHANGES:

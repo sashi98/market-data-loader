@@ -155,3 +155,98 @@ def upsert_ma_workbook(conn, target_table, ma_df, column_name):
         conn.rollback()
         raise MaPersistenceError(f"Failed to upsert {target_table}: {e}")
     return len(values)
+
+
+# ── TMT-MDL-US-0005-004: mode_of_recompute helpers ─────────────────────────────────────────────────────────────────
+
+FULL_HISTORY_BATCH = 300
+
+
+def exchange_security_ids(conn, source_table, exchange):
+    """Every security_id the source table has on this exchange."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT DISTINCT security_id FROM {source_table} WHERE exchange = %s ORDER BY 1", (exchange,))
+            return [r[0] for r in cur.fetchall()]
+    except Exception as e:
+        raise MaPersistenceError(f"Failed to list {source_table} stocks for {exchange}: {e}")
+
+
+def latest_stored_date(conn, target_table, exchange):
+    """The workbook's latest trade_date on this exchange (None = empty)."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT MAX(trade_date) FROM {target_table} WHERE exchange = %s", (exchange,))
+            row = cur.fetchone()
+        return row[0] if row else None
+    except Exception as e:
+        raise MaPersistenceError(f"Failed to read the latest {target_table} date for {exchange}: {e}")
+
+
+def fetch_full_history_for_ma(conn, source_table, exchange, security_ids):
+    """Whole close history of the given stocks (batched IN lists), same columns as fetch_closes_for_ma()."""
+    isin_expr = ISIN_COLUMN_BY_SOURCE[source_table]
+    sids = sorted(str(s) for s in security_ids)
+    frames = []
+    try:
+        for i in range(0, len(sids), FULL_HISTORY_BATCH):
+            frames.append(pd.read_sql(
+                f"""
+                SELECT security_id, {isin_expr}, exchange, symbol, trade_date, close
+                  FROM {source_table}
+                 WHERE exchange = %(exchange)s AND security_id = ANY(%(sids)s::text[])
+                 ORDER BY security_id, trade_date
+                """, conn, params={"exchange": exchange, "sids": sids[i:i + FULL_HISTORY_BATCH]}))
+    except Exception as e:
+        raise MaPersistenceError(f"Failed to fetch {source_table} history for {len(sids)} {exchange} stock(s): {e}")
+    frames = [f for f in frames if not f.empty]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+        columns=["security_id", "isin", "exchange", "symbol", "trade_date", "close"])
+
+
+def fetch_incremental_plan(conn, source_table, target_table, exchange, since):
+    """
+    One row per stock with source rows on / after `since`: its last stored MA row before `since` (anchor_date) and
+    its last source row before `since` (prev_source_date). Both through the (security_id, exchange, trade_date)
+    unique indexes (LATERAL ... LIMIT 1) -- no big sort.
+    """
+    try:
+        return pd.read_sql(
+            f"""
+            WITH stocks AS (
+                SELECT DISTINCT security_id FROM {source_table} WHERE exchange = %(exchange)s AND trade_date >= %(since)s
+            )
+            SELECT s.security_id, a.trade_date AS anchor_date, p.trade_date AS prev_source_date
+              FROM stocks s
+              LEFT JOIN LATERAL (
+                    SELECT w.trade_date FROM {target_table} w
+                     WHERE w.security_id = s.security_id AND w.exchange = %(exchange)s AND w.trade_date < %(since)s
+                     ORDER BY w.trade_date DESC LIMIT 1
+              ) a ON TRUE
+              LEFT JOIN LATERAL (
+                    SELECT t.trade_date FROM {source_table} t
+                     WHERE t.security_id = s.security_id AND t.exchange = %(exchange)s AND t.trade_date < %(since)s
+                     ORDER BY t.trade_date DESC LIMIT 1
+              ) p ON TRUE
+            """, conn, params={"exchange": exchange, "since": since})
+    except Exception as e:
+        raise MaPersistenceError(f"Failed to plan the {target_table} INCREMENTAL run for {exchange}: {e}")
+
+
+def fetch_stored_ma(conn, target_table, exchange, column_name, keys_df):
+    """What the workbook holds for keys_df's (security_id, trade_date) pairs: [security_id, trade_date, column_name]."""
+    if keys_df is None or keys_df.empty:
+        return pd.DataFrame(columns=["security_id", "trade_date", column_name])
+    try:
+        out = pd.read_sql(
+            f"""
+            SELECT w.security_id, w.trade_date, w.{column_name} AS value
+              FROM {target_table} w
+              JOIN unnest(%(sids)s::text[], %(dates)s::date[]) AS k(security_id, trade_date)
+                ON k.security_id = w.security_id AND k.trade_date = w.trade_date
+             WHERE w.exchange = %(exchange)s
+            """, conn, params={"exchange": exchange, "sids": keys_df["security_id"].astype(str).tolist(),
+                               "dates": pd.to_datetime(keys_df["trade_date"]).dt.date.tolist()})
+    except Exception as e:
+        raise MaPersistenceError(f"Failed to read stored {target_table} rows for {exchange}: {e}")
+    return out.rename(columns={"value": column_name})

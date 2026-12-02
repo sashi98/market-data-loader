@@ -13,12 +13,21 @@ TARGET_MONTHLY_ROLLUP = "MONTHLY_ROLLUP"
 TARGET_RSI14D = "RSI14D"
 TARGET_RSI14W = "RSI14W"
 TARGET_RSI14M = "RSI14M"
+# TMT-MDL-US-0005-004: one target per moving-average workbook
+TARGET_MA9D, TARGET_MA50D, TARGET_MA200D = "MA9D", "MA50D", "MA200D"
+TARGET_MA9W, TARGET_MA50W, TARGET_MA200W = "MA9W", "MA50W", "MA200W"
+TARGET_MA9M, TARGET_MA50M, TARGET_MA200M = "MA9M", "MA50M", "MA200M"
 
 # Targets STEP 4 feeds when a stock's adjusted history was rebuilt. The weekly / monthly RSI are fed by
 # the weekly / monthly rollup instead (DOWNSTREAM_OF_ROLLUP), only once that rollup has rebuilt the stock --
 # so a failed rollup never lets RSI rebuild from stale weekly / monthly rows and then forget the stock.
-DOWNSTREAM_OF_PRICE_ADJUSTMENT = (TARGET_WEEKLY_ROLLUP, TARGET_MONTHLY_ROLLUP, TARGET_RSI14D)
-DOWNSTREAM_OF_ROLLUP = {TARGET_WEEKLY_ROLLUP: TARGET_RSI14W, TARGET_MONTHLY_ROLLUP: TARGET_RSI14M}
+DOWNSTREAM_OF_PRICE_ADJUSTMENT = (TARGET_WEEKLY_ROLLUP, TARGET_MONTHLY_ROLLUP, TARGET_RSI14D,
+                                  TARGET_MA9D, TARGET_MA50D, TARGET_MA200D)
+# rollup target -> the indicators computed from its table (a tuple: every one gets the rebuilt stocks)
+DOWNSTREAM_OF_ROLLUP = {
+    TARGET_WEEKLY_ROLLUP: (TARGET_RSI14W, TARGET_MA9W, TARGET_MA50W, TARGET_MA200W),
+    TARGET_MONTHLY_ROLLUP: (TARGET_RSI14M, TARGET_MA9M, TARGET_MA50M, TARGET_MA200M),
+}
 
 # A step writes this reason under ALL when it starts and deletes it only when it finished: a run that dies
 # midway leaves it, and the next run rebuilds the whole exchange for that step.
