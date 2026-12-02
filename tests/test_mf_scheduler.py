@@ -53,7 +53,7 @@ def test_missing_nav_ranges():
 def test_catch_up_resumes_interrupted_first_fill():
     """Prod 29-Nov-2026: 6 of 53 chunks loaded, then a restart -- the next evening loads the rest, not nothing."""
     today = date(2026, 11, 30)
-    start = today - timedelta(days=365)
+    start = today - timedelta(days=ms.FIRST_FILL_DAYS)   # the whole kept history (TMT-MDL-BUG-0022: 380 days)
     covered = set()
     d = start
     while d <= start + timedelta(days=41):       # 6 chunks of 7 days
@@ -191,3 +191,9 @@ def test_nav_read_reason_tops_up_and_rechecks():
 def test_recheck_time_stays_inside_the_window():
     assert ms.recheck_time(datetime(2026, 12, 1, 22, 35, tzinfo=ms.IST)) == datetime(2026, 12, 1, 23, 35, tzinfo=ms.IST)
     assert ms.recheck_time(datetime(2026, 12, 1, 23, 10, tzinfo=ms.IST)) is None   # past 23:59 -> next evening's top-up
+
+
+def test_history_reaches_the_1y_base_nav():
+    """TMT-MDL-BUG-0022: the 1Y return reads a NAV 365-372 days before the latest NAV date, which can itself be a few
+    days old (late AMFI file, weekend) -- the kept history must reach that far."""
+    assert ms.FIRST_FILL_DAYS >= 365 + 7 + 5

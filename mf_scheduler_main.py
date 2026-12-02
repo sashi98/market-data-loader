@@ -69,7 +69,10 @@ SAME_DAY_NAV_FROM_HOUR = 21      # from 21:00 the day's own NAVs are expected (A
 BCS_CYCLE_START = (17, 0)        # IST -- BCS's evening cycle opens; a completion at/after this is "today's"
 BCS_FALLBACK_HOUR = 21           # IST -- no BCS signal by then: run anyway
 SIGNAL_WAIT_SECONDS = 5 * 60     # re-check BCS's recorded completion this often while waiting for the signal
-FIRST_FILL_DAYS = 365            # NAV history loaded on the first run against an empty database
+FIRST_FILL_DAYS = 380            # NAV history kept complete (first fill + nightly catch-up). The 1Y return needs a NAV
+                                 # 365-372 days before a scheme's latest NAV date; 365 days back from today missed it
+                                 # whenever the latest NAV was a day old (TMT-MDL-BUG-0022: HDFC Infrastructure 1Y "—"
+                                 # on 02-Dec-2026). 380 = 1 year + the 7-day window + holidays.
 RETRY_SECONDS = 30 * 60
 BUSY_WAIT_SECONDS = 5 * 60
 MIN_SCHEMES = 5000               # a real NAVAll.txt has ~15k scheme options; fewer = an error page, not data
