@@ -15,6 +15,9 @@
 # Window: 17:30 -> 23:59 IST, every evening the laptop is on (prod runs on Sashikant's laptop, which is off at night --
 # 29-Nov-2026). Inside it, a run is repeated every 30 min until the file carries the expected NAV date (before 21:00 the
 # last weekday before today, from 21:00 today if a weekday -- AMFI publishes the day's NAVs around 21:00-23:00).
+# AMFI keeps adding NAVs to a day's file through the evening, so the file is read again (insert-only) an hour after
+# the day's date first appears, and once at the start of every evening -- before 21:00 it still carries the previous
+# day's NAVs, by then complete (TMT-MDL-BUG-0020: prod 01-Dec got 3,744 of ~8,700 NAVs and never read the file again).
 # Start: on the "BCS finished" signal (core/bcs_signal.py -- Postgres NOTIFY bcs_cycle_finished, plus BCS's recorded
 # cycle completion as the durable fallback, re-checked every 5 min). If BCS has not finished by 21:00 (stopped, late
 # exchange files) the MF run starts anyway -- still never while BCS or enrichment is running.
@@ -93,6 +96,30 @@ def seconds_until_next_check(now):
         at = now.replace(hour=SAME_DAY_NAV_FROM_HOUR, minute=0, second=0, microsecond=0)
         return max(60, (at - now).total_seconds())
     return seconds_until_window(now)
+
+
+NAV_RECHECK_MINUTES = 60         # AMFI keeps adding NAVs to a day's file through the evening (TMT-MDL-BUG-0020)
+
+
+def nav_read_reason(stored, expected, topped_up_on, today, recheck_due, now):
+    """Why the AMFI NAV file should be read now, or None (TMT-MDL-BUG-0020). Re-reads are insert-only, so safe.
+      'new'      -- the expected NAV date is not loaded yet;
+      'top-up'   -- first read of this evening: before 21:00 the file still carries the previous day's NAVs, now
+                    complete, so the NAVs AMFI added after our last read (or after the laptop went off) come in;
+      're-check' -- one more read an hour after the day's file first came in (it fills up 21:00-23:00)."""
+    if stored is None or stored < expected:
+        return "new"
+    if topped_up_on != today:
+        return "top-up"
+    if recheck_due is not None and now >= recheck_due:
+        return "re-check"
+    return None
+
+
+def recheck_time(now):
+    """When to re-read the day's file once more -- None when that falls outside this evening's window."""
+    at = now + timedelta(minutes=NAV_RECHECK_MINUTES)
+    return at if at.date() == now.date() and in_window(at) else None
 
 
 def in_window(now):
@@ -399,6 +426,8 @@ def run():
                     f"published months. Ctrl+C to stop.")
         portfolios_done_on = None
         bcs_waited_on = None
+        topped_up_on = None      # evening whose first NAV read (top-up of late NAVs) is done
+        recheck_due = None       # one more read of the day's file at this time
         try:
             while True:
                 now = datetime.now(IST)
@@ -415,8 +444,11 @@ def run():
                     time.sleep(RETRY_SECONDS)
                     continue
                 today = now.date()
-                if stored is not None and stored >= expected and portfolios_done_on == today:
+                reason = nav_read_reason(stored, expected, topped_up_on, today, recheck_due, now)
+                if reason is None and portfolios_done_on == today:
                     secs = seconds_until_next_check(now)
+                    if recheck_due is not None and recheck_due > now:
+                        secs = min(secs, max(60, (recheck_due - now).total_seconds()))
                     logger.info(f"  NAVs of {fmt_date(expected)} already loaded -- next check at "
                                 f"{fmt_datetime(now + timedelta(seconds=secs))} ({round(secs / 3600, 1)} h).")
                     time.sleep(secs)
@@ -429,8 +461,15 @@ def run():
                 logger.info(f"  MF scheduler -- evening run for NAVs of {fmt_date(expected)} ({fmt_datetime(datetime.now(IST))})")
                 logger.info("=" * 60)
                 got = stored
-                if stored is None or stored < expected:
+                if reason is not None:
+                    if reason != "new":
+                        logger.info(f"  Re-reading the AMFI NAV file for NAVs added since the last read ({reason}).")
                     got = run_nav_step(env)
+                    if got is not None:
+                        topped_up_on = today
+                        recheck_due = None
+                        if reason == "new" and got >= expected:
+                            recheck_due = recheck_time(datetime.now(IST))
                 try:
                     catch_up_nav(env)
                 except Exception as e:  # noqa: BLE001 -- the next run retries the missing chunks
