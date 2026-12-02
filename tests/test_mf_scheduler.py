@@ -168,3 +168,26 @@ def test_next_check_waits_for_the_same_day_navs_at_21():
     assert ms.seconds_until_next_check(sat_1900) == ms.seconds_until_window(sat_1900)
     # after 21:00 the expected date moves to today, so the loop runs the NAV step again
     assert ms.expected_nav_date(tue_2130) == date(2026, 12, 1)
+
+
+def test_nav_read_reason_tops_up_and_rechecks():
+    """TMT-MDL-BUG-0020: prod 01-Dec loaded 3,744 of ~8,700 NAVs at 22:35 and never read the file again."""
+    d30, d01 = date(2026, 11, 30), date(2026, 12, 1)
+    wed = date(2026, 12, 2)
+    at = lambda d, h, m=0: datetime(d.year, d.month, d.day, h, m, tzinfo=ms.IST)   # noqa: E731
+    # the day's file not in yet
+    assert ms.nav_read_reason(d30, d01, d01, d01, None, at(d01, 21, 30)) == "new"
+    # next evening 17:30: 01-Dec stored, expected 01-Dec -> still read once to pick up late NAVs
+    assert ms.nav_read_reason(d01, d01, d01, wed, None, at(wed, 17, 30)) == "top-up"
+    # topped up this evening, nothing due -> no read
+    assert ms.nav_read_reason(d01, d01, wed, wed, None, at(wed, 18, 0)) is None
+    # re-check an hour after the day's file came in
+    due = at(d01, 23, 35)
+    assert ms.nav_read_reason(d01, d01, d01, d01, due, at(d01, 23, 0)) is None
+    assert ms.nav_read_reason(d01, d01, d01, d01, due, at(d01, 23, 36)) == "re-check"
+    assert ms.nav_read_reason(None, d01, None, d01, None, at(d01, 18, 0)) == "new"
+
+
+def test_recheck_time_stays_inside_the_window():
+    assert ms.recheck_time(datetime(2026, 12, 1, 22, 35, tzinfo=ms.IST)) == datetime(2026, 12, 1, 23, 35, tzinfo=ms.IST)
+    assert ms.recheck_time(datetime(2026, 12, 1, 23, 10, tzinfo=ms.IST)) is None   # past 23:59 -> next evening's top-up
