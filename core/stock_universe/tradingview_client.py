@@ -2,10 +2,18 @@
 #
 # Third-tier fallback for stock_universe enrichment -- used only when
 # BOTH the NSE and BSE yfinance attempts (yfinance_client.
-# fetch_fundamentals_for_isin) returned nothing for an isin. Wraps the
-# tradingview-screener package, which queries TradingView's own screener
-# API directly (no HTML scraping, no bot-detection issues like NSE's
-# Akamai-blocked quote-equity endpoint).
+# fetch_fundamentals_for_isin) returned nothing for an isin. Queries
+# TradingView's own screener API directly (no HTML scraping, no
+# bot-detection issues like NSE's Akamai-blocked quote-equity endpoint).
+#
+# TMT-MDL-BUG-0021 (02-Dec-2026): this used to go through the
+# tradingview-screener package, which was taken down from PyPI and GitHub
+# that morning -- every market-data-loader image build failed on
+# `pip install` (prod Jenkins #106/#107). The one query we used is now a
+# plain POST to the same endpoint (https://scanner.tradingview.com/india/scan,
+# the payload the package built: markets / symbols / options / columns /
+# filter / range). Response checked live 02-Dec-2026 (TCS):
+# {"totalCount": 1, "data": [{"s": "NSE:TCS", "d": [values in column order]}]}.
 #
 # Field names below are confirmed against real sources -- most against
 # tradingview-screener's own official documentation
@@ -28,7 +36,7 @@
 # market cap, P/E, EPS, debt-to-equity, and ROE, all matching real
 # published values (NSE's own site, TradingView's own screener UI).
 #
-# RETRY ADDED 2026-08-19: the get_scanner_data() call below now goes
+# RETRY ADDED 2026-08-19: the screener call below (scan_one) now goes
 # through core.retry.call_with_retry first, so a transient network blip
 # (e.g. `curl: (16)`, an HTTP2 framing-layer error observed in a real
 # production run -- see core/retry.py's own header comment for the full
@@ -39,9 +47,20 @@
 # (stock_universe_update_listener.py's _resolve_nse_side) already wrap
 # this call in their own try/except.
 
-from tradingview_screener import stocks, col
+import requests
 
+from core.browser_identity import BROWSER_USER_AGENT
 from core.retry import call_with_retry, MAX_ATTEMPTS
+
+SCAN_URL = "https://scanner.tradingview.com/india/scan"
+SCAN_HEADERS = {
+    "User-Agent": BROWSER_USER_AGENT,
+    "Content-Type": "application/json",
+    "Origin": "https://www.tradingview.com",
+    "Referer": "https://www.tradingview.com/",
+}
+SCAN_TIMEOUT = (10, 30)
+
 
 # Maps TradingView's own field name -> our stock_universe column name.
 FIELD_MAP = {
@@ -99,7 +118,7 @@ def fetch_fundamentals_tradingview(symbol, exchange):
     yfinance_client.fetch_fundamentals's own contract -- callers can
     treat "found nothing" the same way regardless of which tier answered.
 
-    Raises whatever tradingview_screener/network exception occurs, AFTER
+    Raises whatever HTTP / network exception occurs, AFTER
     retrying a couple of times first (see core/retry.py and this file's
     own header comment) -- same design as yfinance_client.fetch_fundamentals:
     callers catch and log per-stock, this function does not swallow
@@ -110,45 +129,61 @@ def fetch_fundamentals_tradingview(symbol, exchange):
     tv_columns = list(FIELD_MAP.keys())
 
     def _run_query():
-        # Confirmed real bug on first live test: bare Query() defaults to
-        # scanning ONLY the 'america' market (per the library's own
-        # documented example JSON payload, 'markets': ['america']) --
-        # filtering by exchange == 'NSE' alone against that default scope
-        # matches nothing at all, regardless of symbol, since NSE was never
-        # even in the scanned market to begin with. stocks('india') scopes
-        # the query to the right market first, matching the library's own
-        # documented pattern (stocks('italy'), etc.) for exactly this reason.
-        return (
-            stocks("india")
-            .select(*tv_columns)
-            .where(
-                col("name") == symbol,
-                col("exchange") == tv_exchange,
-            )
-            .limit(1)
-            .get_scanner_data()
-        )
+        # India market scope matters: a query without it scans only the
+        # 'america' market and matches nothing for NSE / BSE symbols
+        # (confirmed on the first live test of the old package version).
+        return scan_one(symbol, tv_exchange, tv_columns)
 
-    count, df = call_with_retry(
+    count, values = call_with_retry(
         _run_query,
         on_retry=lambda attempt, e: print(
             f"    [retry {attempt}/{MAX_ATTEMPTS}] TradingView {symbol}/{tv_exchange} -- {e}"
         ),
     )
 
-    if count == 0 or df.empty:
+    if count == 0 or not values:
         return {}
 
-    row = df.iloc[0]
     fields = {}
     for tv_field, our_column in FIELD_MAP.items():
-        if tv_field not in row:
-            continue
-        value = row[tv_field]
-        # NaN check -- pandas represents a missing numeric field as
-        # NaN, not None. Same pattern as company_info_controller.py's
-        # own safe() helper.
+        value = values.get(tv_field)
+        # None = TradingView has no value; NaN never comes from JSON but is
+        # still dropped (value == value is False only for NaN).
         if value is not None and value == value:
             fields[our_column] = value
 
     return fields
+
+
+def scan_one(symbol, tv_exchange, columns, session=None):
+    """
+    One TradingView screener query: the stock whose name == symbol on
+    tv_exchange ("NSE" / "BSE"), India market. Returns (total_count,
+    {column: value}) -- an empty dict when nothing matched. Raises on HTTP
+    errors (requests.HTTPError) or an unexpected answer (ValueError), so
+    call_with_retry / the caller handle it like any network failure.
+    """
+    payload = {
+        "markets": ["india"],
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "options": {"lang": "en"},
+        "columns": list(columns),
+        "filter": [
+            {"left": "name", "operation": "equal", "right": symbol},
+            {"left": "exchange", "operation": "equal", "right": tv_exchange},
+        ],
+        "range": [0, 1],
+    }
+    http = session or requests
+    resp = http.post(SCAN_URL, json=payload, headers=SCAN_HEADERS, timeout=SCAN_TIMEOUT)
+    resp.raise_for_status()
+    answer = resp.json()
+    if not isinstance(answer, dict) or "data" not in answer:
+        raise ValueError(f"unexpected TradingView answer: {str(answer)[:200]}")
+    rows = answer.get("data") or []
+    if not rows:
+        return int(answer.get("totalCount") or 0), {}
+    values = rows[0].get("d") or []
+    if len(values) != len(columns):
+        raise ValueError(f"TradingView returned {len(values)} values for {len(columns)} columns")
+    return int(answer.get("totalCount") or len(rows)), dict(zip(columns, values))
