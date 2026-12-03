@@ -26,7 +26,7 @@ import io
 
 import requests
 
-from core.browser_identity import BROWSER_USER_AGENT, FIREWALL_HINT, browser_get, is_firewall_block
+from core.browser_identity import BROWSER_USER_AGENT, FIREWALL_HINT, BrowserSession, browser_get, is_firewall_block
 
 from core.date_format import fmt_date
 
@@ -91,7 +91,8 @@ def download_nse_corporate_actions(from_date, to_date):
     -- not an error. Raises CorporateActionsDownloadError on any
     network/HTTP failure or an unexpected (non-JSON-list) response body.
     """
-    session = requests.Session()
+    # TMT-MDL-BUG-0023: Chrome-impersonating session -- NSE's firewall now answers plain requests with 403
+    session = BrowserSession()
     headers = _build_headers(NSE_HOME_URL)
 
     try:
@@ -250,7 +251,8 @@ def download_nse_corporate_actions_csv(from_date, to_date):
     Raises CorporateActionsDownloadError on any network/HTTP failure or
     an unexpected (non-CSV) response body.
     """
-    session = requests.Session()
+    # TMT-MDL-BUG-0023: Chrome-impersonating session -- NSE's firewall now answers plain requests with 403
+    session = BrowserSession()
     headers = _build_headers(NSE_HOME_URL)
 
     try:

@@ -79,3 +79,40 @@ def browser_post(url, headers=None, data=None, json=None, timeout=(10, 60), _cur
         return curl.post(url, headers=clean, data=data, json=json, timeout=total, impersonate=IMPERSONATE)
     except Exception as e:  # noqa: BLE001 -- curl_cffi's own error classes vary by version
         raise requests.exceptions.ConnectionError(f"{type(e).__name__}: {e}") from e
+
+
+class BrowserSession:
+    """
+    TMT-MDL-BUG-0023: a session (cookies kept between calls) with browser_get's identity -- curl_cffi impersonating
+    Chrome when installed, else requests.Session with BROWSER_USER_AGENT. NSE needs this: its API only answers after a
+    warm-up visit to the home page (session cookies), and since 03-Dec-2026 its firewall also answers plain `requests`
+    with 403 "Access Denied" (the same TLS check BSE started in Nov, TMT-MDL-BUG-0008). Network failures are raised as
+    requests.exceptions.RequestException, as in browser_get.
+    """
+
+    def __init__(self, _curl=None):
+        import requests
+        self._curl = _curl if _curl is not None else _curl_cffi()
+        self._session = self._curl.Session(impersonate=IMPERSONATE) if self._curl is not None else requests.Session()
+
+    @property
+    def impersonating(self):
+        return self._curl is not None
+
+    def get(self, url, headers=None, params=None, timeout=(10, 60)):
+        import requests
+        if self._curl is None:
+            return self._session.get(url, headers={**(headers or {}), "User-Agent": BROWSER_USER_AGENT}, params=params,
+                                     timeout=timeout)
+        clean = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
+        total = sum(timeout) if isinstance(timeout, (tuple, list)) else timeout
+        try:
+            return self._session.get(url, headers=clean, params=params, timeout=total)
+        except Exception as e:  # noqa: BLE001 -- curl_cffi's own error classes vary by version
+            raise requests.exceptions.ConnectionError(f"{type(e).__name__}: {e}") from e
+
+    def close(self):
+        try:
+            self._session.close()
+        except Exception:  # noqa: BLE001 -- closing must never hide the real outcome
+            pass
