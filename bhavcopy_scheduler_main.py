@@ -219,6 +219,9 @@ from core.recompute import mode as recompute_mode
 from core.recompute import queue as recompute_queue
 from core.trading_calendar import compute_trading_date_range, TradingCalendarError
 from core.date_format import fmt_date, fmt_datetime
+from core.corporate_actions.corporate_actions_persistence import (
+    earliest_unrecovered_failure, CorporateActionsPersistenceError,
+)
 from core.bcs_signal import notify_cycle_finished  # TMT-MDL-US-0007: tells the MF scheduler BCS is done
 from core import auth_client
 from runners.price_actions import (
@@ -481,6 +484,35 @@ def _gap_detected(freshness_date, latest_trade_date):
 def _incremental_start(freshness_date):
     """DEFAULT_START_DATE if this exchange has never succeeded, else the day after its last success."""
     return DEFAULT_START_DATE if freshness_date is None else freshness_date + timedelta(days=1)
+
+
+CORPORATE_ACTIONS_RETRY_DAYS = 31
+
+
+def _corporate_actions_start(env_values, exchange, incremental_start, today=None):
+    """
+    TMT-MDL-BUG-0023: STEP 3's window start -- the usual incremental start, or earlier when a corporate actions
+    download of the last CORPORATE_ACTIONS_RETRY_DAYS days failed and no later cycle has covered it (a failed day is
+    retried until it succeeds; data scripts must not lose data). On a DB error the usual start is kept.
+    """
+    since = (today or date.today()) - timedelta(days=CORPORATE_ACTIONS_RETRY_DAYS)
+    try:
+        conn = get_connection(env_values)
+    except DbConnectionError as e:
+        logger.info(f"  [{exchange}] could not check failed corporate actions ranges (DB connection failed): {e}")
+        return incremental_start
+    try:
+        failed_from = earliest_unrecovered_failure(conn, exchange, since)
+    except CorporateActionsPersistenceError as e:
+        logger.info(f"  [{exchange}] could not check failed corporate actions ranges: {e}")
+        return incremental_start
+    finally:
+        conn.close()
+    if failed_from is not None and failed_from < incremental_start:
+        logger.info(f"  [{exchange}] corporate actions for {fmt_date(failed_from)} onwards failed earlier and were never "
+                    f"made good -- STEP 3 retries from {fmt_date(failed_from)}.")
+        return failed_from
+    return incremental_start
 
 
 def _bhav_copy_adjusted_freshness(conn, exchange):
@@ -1018,7 +1050,9 @@ def check_and_process(env_values):
                 logger.info(f"  [{exchange}] SKIPPED -- no gap detected.")
                 continue
             incremental_start = _incremental_start(freshness[exchange])
-            corporate_actions_runner.run(env_values, exchange, incremental_start, latest_trade_date)
+            # TMT-MDL-BUG-0023: reach back to a failed range no later cycle has made good
+            corporate_actions_start = _corporate_actions_start(env_values, exchange, incremental_start)
+            corporate_actions_runner.run(env_values, exchange, corporate_actions_start, latest_trade_date)
 
         # STEP 4 -- Price Adjustment Runner, per exchange. Gated on
         # gap[exchange] OR this exchange's OWN bhav_copy_adjusted_metadata

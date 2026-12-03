@@ -475,3 +475,34 @@ def reconcile(conn, touched_keys):
         raise CorporateActionsPersistenceError(f"Reconciliation failed: {e}")
 
     return newly_matched_keys
+
+
+def earliest_unrecovered_failure(conn, exchange, since):
+    """
+    TMT-MDL-BUG-0023: from_date of the earliest FAILED corporate_actions_metadata range of this exchange (from_date on
+    or after `since`) that no SUCCESS range of the same exchange covers -- None when every failure has been made good.
+    STEP 3 starts its window there, so a day whose corporate actions failed to download (e.g. NSE's firewall 403 on
+    03-Dec-2026) is fetched again by the next cycle instead of being skipped for good.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT MIN(f.from_date)
+                  FROM corporate_actions_metadata f
+                 WHERE f.exchange = %s
+                   AND f.run_status = 'FAILED'
+                   AND f.from_date >= %s
+                   AND NOT EXISTS (
+                         SELECT 1 FROM corporate_actions_metadata s
+                          WHERE s.exchange = f.exchange
+                            AND s.run_status = 'SUCCESS'
+                            AND s.from_date <= f.from_date
+                            AND s.to_date >= f.to_date)
+                """,
+                (exchange, since),
+            )
+            row = cur.fetchone()
+    except Exception as e:  # noqa: BLE001
+        raise CorporateActionsPersistenceError(f"Could not read failed corporate actions ranges for {exchange}: {e}") from e
+    return row[0] if row else None
