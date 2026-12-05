@@ -23,6 +23,21 @@ logger = logging.getLogger("mf_portfolio_loader")
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
 _ANY_URL = re.compile(r"""https?://[^\s"'<>\\]+?\.(?:xlsx|xlsm|xls|zip)(?=[\s"'<>\\?#]|$)""", re.I)
 _HREF = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
+_ANCHOR = re.compile(r"""<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", re.I | re.S)
+
+
+def find_anchor_links(html, base_url, pattern):
+    """Absolute URLs of every <a> whose visible text matches the month pattern -- for fund houses whose file names say
+    nothing about the month (Sundaram: monthlyportfolio_091126174611.xlsx, titled "... Equity & Fund of Funds - Oct
+    2026"). An AjaxPro answer is a JS string, so its \\' quotes are undone first."""
+    html = html.replace("\\'", "'").replace('\\"', '"')
+    out = []
+    for raw, inner in _ANCHOR.findall(html):
+        text = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", inner))).strip()
+        url = urljoin(base_url, unescape(raw.strip()))
+        if pattern.search(text) and url not in out:
+            out.append(url)
+    return out
 
 
 def find_links(html, base_url, pattern):
@@ -36,6 +51,8 @@ def find_links(html, base_url, pattern):
 
 
 def _get(url, timeout=(15, 180)):
+    url = quote(url, safe=":/?&=%#+,;@!$'()*~[]")   # spaces etc. in a file URL (PGIM: ".../PGIM INDIA SMALL CAP FUND Oct 2026.xlsx")
+
     def once():
         r = browser_get(url, timeout=timeout)
         if r.status_code != 200:
@@ -67,6 +84,8 @@ def _dig(obj, path):
 
 def find_files(listing, body, month_end, pattern):
     """The month's file URLs from one listing answer (bytes), per listing["parse"]."""
+    if listing.get("parse") == "anchors":
+        return find_anchor_links(body.decode("utf-8", errors="replace"), listing.get("base") or listing["url"], pattern)
     if listing.get("parse", "hrefs") == "hrefs":
         base = listing.get("base") or listing["url"]
         return find_links(body.decode("utf-8", errors="replace"), base, pattern)
@@ -114,25 +133,52 @@ def _public_token(spec):
     return spec.get("prefix", "") + str(tok)
 
 
+def _discover(listing):
+    """The listing request when a part of it must first be read off a page: GET url_from["page"], take
+    url_from["regex"]'s first group and put it wherever the URL, form or body has "{found}" -- Sundaram's AjaxPro
+    address carries a build hash that changes with every release of their site; Bajaj's WordPress listing needs the
+    page's nonce (ajax_obj.nonce)."""
+    spec = listing.get("url_from")
+    url, form, body = listing["url"], listing.get("form"), listing.get("body")
+    if not spec:
+        return url, form, body
+    r = browser_get(spec["page"], headers=dict(listing.get("headers") or {}), timeout=(15, 60))
+    m = re.search(spec["regex"], r.content.decode("utf-8", errors="replace")) if r.status_code == 200 else None
+    if not m:
+        raise RuntimeError(f"could not find {spec['regex']!r} on {spec['page']} (HTTP {r.status_code})")
+    put = lambda v: v.replace("{found}", m.group(1)) if isinstance(v, str) else v  # noqa: E731
+    return put(url), ({k: put(v) for k, v in form.items()} if isinstance(form, dict) else form), put(body)
+
+
 def _read_listing(listing):
     def once():
+        url, form, body = _discover(listing)
         headers = dict(listing.get("headers") or {})
         if listing.get("token"):
             headers[listing["token"].get("header", "Authorization")] = _public_token(listing["token"])
         if listing.get("method", "GET").upper() == "POST":
-            r = browser_post(listing["url"], headers=headers, json=listing.get("json"),
-                             data=listing.get("form"), timeout=(15, 60))
+            r = browser_post(url, headers=headers, json=listing.get("json"),
+                             data=form if form is not None else body,
+                             timeout=(15, 60))
         else:
-            r = browser_get(listing["url"], headers=headers, timeout=(15, 60))
+            r = browser_get(url, headers=headers, timeout=(15, 60))
         if r.status_code != 200:
-            raise RuntimeError(f"HTTP {r.status_code} for {listing['url']}")
+            raise RuntimeError(f"HTTP {r.status_code} for {url}")
         return r.content
     return call_with_retry(once, on_retry=lambda n, e: logger.warning(f"    [retry {n}] {e}"))
 
 
 def _read_pages(listing, month_end, pattern):
     """One listing's files; a listing with "pages": N has "{page}" in its URL and is read page 1..N until a page adds
-    no new file (Canara Robeco: 10 files a page)."""
+    no new file (Canara Robeco: 10 files a page); one with "each": [...] has "{each}" and is read once per value, the
+    files merged (Invesco: one listing per scheme category)."""
+    if listing.get("each"):
+        out = []
+        for v in listing["each"]:
+            one = {k: x for k, x in listing.items() if k != "each"}
+            one["url"] = listing["url"].replace("{each}", str(v))
+            out.extend(u for u in _read_pages(one, month_end, pattern) if u not in out)
+        return out
     if not listing.get("pages"):
         return find_files(listing, _read_listing(listing), month_end, pattern)
     out = []
@@ -235,7 +281,7 @@ def load_month(conn_factory, month_end, sources=None, force=False, archive_dir=N
                     if not force and mfdb.portfolio_file_unchanged(conn, amc, month_end, url, sha):
                         s["unchanged"] += 1
                         continue
-                    schemes = portfolio_parser.parse_any(content, url)
+                    schemes = portfolio_parser.parse_any(content, url, src.get("member"))
                     n_sch, n_hold = mfdb.save_portfolio_file(conn, amc, month_end, url, sha, schemes)
                 finally:
                     conn.close()

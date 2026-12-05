@@ -22,7 +22,10 @@ _SCHEME_LABEL = re.compile(r"^\s*scheme\s*name\s*:?\s*$", re.I)
 _SKIP_TITLE = re.compile(r"portfolio (statement )?as on|back to index|mutual fund\)?$|^\d+$|monthly portfolio|asset management|"
                          r"registered office|\bcin\b|^\(", re.I)
 _STATEMENT = re.compile(r"portfolio (statement )?as on", re.I)
-_TRIM_NAME = re.compile(r"\s*\((an?\s+open[\s-]ended|an?\s+close[\s-]ended|erstwhile|formerly)[^)]*\)?.*$", re.I)
+_SCHEME_COLON = re.compile(r"^\s*scheme\s*:\s*(\S.*)$", re.I)          # UTI: "SCHEME: UTI - Large Cap Fund"
+_BLOCK_START = re.compile(r"^\s*scheme\s*code\s*\S*\s*starts\s*$", re.I)  # UTI: "SCHEME CODE002STARTS" opens each scheme
+_UNIT_HINT = re.compile(r"(?:market\s*value|values?|figures?|fig\.?|amount)s?[^)]{0,20}\bin\s*(?:rs\.?\s*)?(lakhs?|lacs?|crores?)", re.I)
+_TRIM_NAME = re.compile(r"\s*(?:\(|[-–:]\s+)(an?\s+open[\s-]ended|an?\s+close[\s-]ended|an?\s+interval|erstwhile|formerly)[^)]*\)?.*$", re.I | re.S)   # "(An open ended ...)"; 360 ONE: " - An open ended ..."
 
 
 @dataclass
@@ -64,6 +67,8 @@ def scheme_type_of(name):
 def clean_scheme_name(raw):
     s = re.sub(r"\s+", " ", str(raw or "")).strip()
     s = _TRIM_NAME.sub("", s).strip(" -:")
+    s = re.sub(r"^portfolio\s+of\s+", "", s, flags=re.I)                 # Kotak: "Portfolio of Kotak ... as on 31-Oct-2026"
+    s = re.sub(r"\s+as\s+on\s+\d{1,2}[-/ .][\w]+[-/ .]\d{2,4}\s*$", "", s, flags=re.I).strip(" -:")
     return s[:300]
 
 
@@ -115,7 +120,7 @@ def _unit_factor(header_text):
 
 def parse_rows(sheet_name, rows):
     """One sheet's rows (lists of cell values) -> SchemePortfolio, or None when the sheet has no holdings table."""
-    title, scheme, hdr, header_at = None, None, None, None
+    title, scheme, hdr, header_at, unit_hint = None, None, None, None, None
     seen_statement, stmt_title = False, None
     by_isin = {}
     max_pct, sum_pct = Decimal(0), Decimal(0)
@@ -127,6 +132,10 @@ def parse_rows(sheet_name, rows):
                 hdr, header_at = m, idx
                 continue
             texts = [c for c in cells if isinstance(c, str) and c.strip()]
+            for t in texts:
+                u = _UNIT_HINT.search(t)
+                if u and unit_hint is None:
+                    unit_hint = u.group(1).lower()     # UTI: "... (Market value in Lacs)" above a header without a unit
             for j, c in enumerate(cells):
                 if isinstance(c, str) and _SCHEME_LABEL.match(c):
                     nxt = [x for x in cells[j + 1:] if isinstance(x, str) and x.strip()]
@@ -134,13 +143,15 @@ def parse_rows(sheet_name, rows):
                         scheme = nxt[0]
                 if isinstance(c, str) and c.strip().lower().startswith("scheme name") and ":" in c and c.split(":", 1)[1].strip():
                     scheme = c.split(":", 1)[1]
+                elif isinstance(c, str) and scheme is None and _SCHEME_COLON.match(c):
+                    scheme = _SCHEME_COLON.match(c).group(1)
             named = [x for x in texts if " " in x.strip()]
             if named and not _SKIP_TITLE.search(named[0]) and not _SCHEME_LABEL.match(named[0]):
                 if title is None:
                     title = named[0]
                 if seen_statement and stmt_title is None:
                     stmt_title = named[0]
-            if any(_STATEMENT.search(x) for x in texts):
+            if any(_STATEMENT.search(x) for x in texts) or any(_SCHEME_COLON.match(x) for x in texts):
                 seen_statement = True
             continue
         if "pct" in hdr and hdr["pct"] < len(cells):
@@ -157,7 +168,10 @@ def parse_rows(sheet_name, rows):
         pct = _num(cells[hdr["pct"]]) if "pct" in hdr and hdr["pct"] < len(cells) else None
         if qty is None and mv is None:
             continue
-        mv_l = (mv * _unit_factor(hdr["mv_unit"])) if mv is not None else None
+        unit_text = hdr["mv_unit"]
+        if unit_hint and _unit_factor(unit_text) == Decimal("0.00001") and not re.search(r"\b(rs|rupees|inr|₹)\b", unit_text):
+            unit_text = unit_hint                      # the header names no unit: use the one stated above it
+        mv_l = (mv * _unit_factor(unit_text)) if mv is not None else None
         name = cells[hdr["name"]] if "name" in hdr and hdr["name"] < len(cells) else None
         ind = cells[hdr["industry"]] if "industry" in hdr and hdr["industry"] < len(cells) else None
         h = by_isin.get(isin)
@@ -179,25 +193,41 @@ def parse_rows(sheet_name, rows):
     return SchemePortfolio(name, scheme_type_of(name), sheet_name, list(by_isin.values()))
 
 
+def parse_sheet(sheet_name, rows):
+    """One sheet -> list of SchemePortfolio. Most fund houses put one scheme on a sheet; UTI stacks all its schemes in
+    one sheet, each opened by a "SCHEME CODE<nnn>STARTS" row -- such a sheet is read block by block."""
+    rows = [list(r) for r in rows]
+    starts = [i for i, r in enumerate(rows)
+              if any(isinstance(c, str) and _BLOCK_START.match(c) for c in r)]
+    if len(starts) < 2:
+        sp = parse_rows(sheet_name, rows)
+        return [sp] if sp is not None else []
+    out = []
+    for k, i in enumerate(starts):
+        sp = parse_rows(f"{sheet_name}#{k + 1}", rows[i:starts[k + 1] if k + 1 < len(starts) else len(rows)])
+        if sp is not None:
+            out.append(sp)
+    return out
+
+
 def parse_xls(content):
     """Every sheet of an old binary .xls (BIFF) -> list of SchemePortfolio (needs xlrd)."""
     import xlrd
     book = xlrd.open_workbook(file_contents=content)
     out = []
     for sh in book.sheets():
-        sp = parse_rows(sh.name, (sh.row_values(r) for r in range(sh.nrows)))
-        if sp is not None:
-            out.append(sp)
+        out.extend(parse_sheet(sh.name, (sh.row_values(r) for r in range(sh.nrows))))
     return out
 
 
-def parse_any(content, name=""):
+def parse_any(content, name="", member=None):
     """
     One downloaded file (bytes) -> list of SchemePortfolio, whatever the fund house packed it as (TMT-MDL-US-0008):
       - .xlsx (a zip with [Content_Types].xml), even when named .xls (Nippon);
       - a .zip of workbooks (ICICI) -- every .xlsx / .xls / .xlsm inside, nested zips included;
       - an old binary .xls (OLE, "D0 CF 11 E0").
-    Scheme names repeated across members are kept once (the first one).
+    Scheme names repeated across members are kept once (the first one). `member` (a regex) keeps only the zip members
+    whose name matches -- UTI's zip also carries futures / dividend / risk-o-meter workbooks.
     """
     import io
     import zipfile
@@ -210,7 +240,9 @@ def parse_any(content, name=""):
             for n in sorted(names):
                 if n.endswith("/") or not re.search(r"\.(xlsx|xlsm|xls|zip)$", n, re.I):
                     continue
-                for sp in parse_any(z.read(n), n):
+                if member and not re.search(member, n, re.I) and not n.lower().endswith(".zip"):
+                    continue
+                for sp in parse_any(z.read(n), n, member):
                     if sp.scheme_name not in seen:
                         seen.add(sp.scheme_name)
                         out.append(sp)
@@ -227,9 +259,7 @@ def parse_workbook(path_or_file):
     out = []
     try:
         for ws in wb.worksheets:
-            sp = parse_rows(ws.title, ws.iter_rows(values_only=True))
-            if sp is not None:
-                out.append(sp)
+            out.extend(parse_sheet(ws.title, ws.iter_rows(values_only=True)))
     finally:
         wb.close()
     return out

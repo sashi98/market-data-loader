@@ -2,6 +2,7 @@
 # Generic portfolio reader (SBI- and HDFC-style layouts), scheme types, unit conversion, month link patterns.
 # The SBI Oct-2026 file is used when present (data/mf_samples, not in git). Run: python tests/test_mf_portfolio.py
 
+import pytest
 import sys
 from datetime import date
 from decimal import Decimal
@@ -364,3 +365,212 @@ if __name__ == "__main__":
                 print(f"FAIL {name}: {e}")
     print("all passed" if not fails else f"{fails} failed")
     sys.exit(1 if fails else 0)
+
+
+def test_uti_stacked_schemes_unit_hint_and_zip_member():
+    """UTI (04-Dec-2026): one sheet, every scheme opened by "SCHEME CODE<nnn>STARTS" and named "SCHEME: ...", values in
+    lakhs only per the title line; the zip's other workbooks are left out by the source's `member`."""
+    import io
+    import zipfile
+    import openpyxl
+
+    def block(code, name, rows):
+        out = [[f"SCHEME CODE{code}STARTS"], ["UTI MUTUAL FUND"], [f"SCHEME: {name}"],
+               ["PROVISIONAL AND UNAUDITED PORTFOLIO DISCLOSURE AS OF 31/10/2026 (Market value in Lacs)"],
+               ["NAME OF THE INSTRUMENT", "RATING/INDUSTRY", "QUANTITY", "MARKET-VALUE", "% TO NAV", None, None, "ISIN"],
+               ["EQUITY AND EQUITY RELATED"]]
+        return out + rows + [["GRAND TOTAL", None, None, 100, 100]]
+    rows = (block("002", "UTI - Unit Linked Insurance Plan",
+                  [["EQ - ETERNAL LIMITED", "Retailing", 4450000, 15292.43, 3.13, None, None, "INE758T01015"],
+                   ["EQ - ICICI BANK LTD", "Banks", 945000, 13211.1, 2.7, None, None, "INE090A01021"]])
+            + block("011", "UTI - Flexi Cap Fund.",
+                    [["EQ - HDFC BANK LIMITED", "Banks", 1435000, 9941.68, 2.03, None, None, "INE040A01034"]]))
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "exposure"
+    for r in rows:
+        ws.append(r)
+    x = io.BytesIO()
+    wb.save(x)
+    fut = openpyxl.Workbook()
+    fut.active.append(["SCHEME: UTI - Flexi Cap Fund"])
+    fut.active.append(["NAME OF THE INSTRUMENT", "QUANTITY", "MARKET VALUE", "ISIN"])
+    fut.active.append(["NIFTY FUT", 100, 5, "INE040A01034"])
+    f = io.BytesIO()
+    fut.save(f)
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zz:
+        zz.writestr("Fut Disclo-Fut Exposure Sebi Format-01-Oct-2026-31-Oct-2026_FINAL.xlsx", f.getvalue())
+        zz.writestr("Sebi Exposure as on 31 Oct 2026_FINAL.xlsx", x.getvalue())
+    got = pp.parse_any(z.getvalue(), "uti.zip", r"sebi exposure")
+    assert [s.scheme_name for s in got] == ["UTI - Unit Linked Insurance Plan", "UTI - Flexi Cap Fund."]
+    eternal = got[0].holdings[0]
+    assert eternal.isin == "INE758T01015" and eternal.quantity == 4450000
+    assert float(eternal.market_value_lakhs) == pytest.approx(15292.43)   # lakhs, from the title line -- not rupees
+    assert [h.isin for h in got[1].holdings] == ["INE040A01034"] and got[1].holdings[0].quantity == 1435000
+    src = next(s for s in ps.SOURCES if s["amc"] == "UTI Mutual Fund")
+    assert ps.link_pattern(src, date(2026, 10, 31)).search("Consolidated Portfolio October 2026")
+
+
+def test_kotak_title_and_listing():
+    """Kotak (04-Dec-2026): sheet title "Portfolio of <scheme> as on 31-Oct-2026"; JSON listing with relative paths."""
+    rows = [["KOTAK MAHINDRA MUTUAL FUND"], [None, None, "Portfolio of Kotak Flexicap Fund as on 31-Oct-2026"],
+            ["Name of Instrument", None, None, "ISIN Code", "Industry", "Yield", "Quantity", "Market Value (Rs.in Lacs)",
+             "% to Net Assets"],
+            [None, None, "HDFC Bank Ltd.", "INE040A01034", "Banks", None, 1000, 690.5, 4.1]]
+    sp = pp.parse_rows("FLX", rows)
+    assert sp.scheme_name == "Kotak Flexicap Fund"
+    assert float(sp.holdings[0].market_value_lakhs) == pytest.approx(690.5)
+    assert pp.clean_scheme_name("Portfolio of KOTAK NIFTY ALPHA 50 ETF as on 31-Oct-2026") == "KOTAK NIFTY ALPHA 50 ETF"
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Kotak Mahindra Mutual Fund")
+    body = (b'{"subHeaderList": [{"subHeaderTitle": "Fortnightly Portfolio as on October 31, 2026", "content": "a/F.xlsx"},'
+            b' {"subHeaderTitle": "Consolidated SEBI Portfolio as on October 31, 2026",'
+            b' "content": "FormsDownloads/Portfolios/Consolidated-SEBI-Portfolio-as-on-October-2026/ConsolidatedSEBIPortfolioOctober2026.xlsx"}]}')
+    assert find_files(src["listing"], body, date(2026, 10, 31), ps.link_pattern(src, date(2026, 10, 31))) == [
+        "https://vatseelabs-s3.kotakmf.com/FormsDownloads/Portfolios/Consolidated-SEBI-Portfolio-as-on-October-2026/"
+        "ConsolidatedSEBIPortfolioOctober2026.xlsx"]
+
+
+def test_invesco_each_category_and_month_key(monkeypatch):
+    """Invesco (04-Dec-2026): one listing per category ({each}); a row per scheme with "<Mon>Url" for the month."""
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Invesco Mutual Fund")
+    seen = []
+
+    def fake(listing):
+        seen.append(listing["url"])
+        if "classification=equity" in listing["url"]:
+            return (b'[{"Name": "Invesco India Contra Fund", "SepUrl": "https://x/contra_sep.xlsx", '
+                    b'"OctUrl": "https://x/contra4d15.xlsx?sfvrsn=b5", "NovUrl": ""}]')
+        if "classification=hybrid" in listing["url"]:
+            return b'[{"Name": "Invesco India Arbitrage Fund", "OctUrl": "https://x/arb.xlsx", "NovUrl": ""}]'
+        return b"[]"
+    monkeypatch.setattr(pl, "_read_listing", fake)
+    assert pl.fetch_listing(src, date(2026, 10, 31)) == ["https://x/contra4d15.xlsx?sfvrsn=b5", "https://x/arb.xlsx"]
+    assert len(seen) == 4 and all("year=2026" in u for u in seen)
+    assert pl.fetch_listing(src, date(2026, 11, 30)) == []          # not published yet: empty NovUrl
+    rows = [["RCF", "INVESCO MUTUAL FUND"], [None, "Monthly Portfolio Statement as on October 31, 2026"],
+            [None, "Invesco India Contra Fund\r\n(An open ended equity scheme following contrarian investment strategy)"],
+            [None, "Name of the Instrument", "ISIN", "Industry*", "Quantity", "Market/Fair Value (Rs. in Lakhs)",
+             "% to Net Assets", "YTM"],
+            ["IBCL05", "ICICI Bank Limited", "INE090A01021", "Banks", 9315177, 130226.17, 6.77]]
+    sp = pp.parse_rows("RCF", rows)
+    assert sp.scheme_name == "Invesco India Contra Fund" and sp.holdings[0].quantity == 9315177
+
+
+def test_sundaram_anchor_text_and_discovered_url(monkeypatch):
+    """Sundaram (04-Dec-2026): AjaxPro address read off the page; files matched on the link text, not the file name."""
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Sundaram Mutual Fund")
+
+    class R:
+        def __init__(self, body):
+            self.status_code, self.content = 200, body
+    page = b'<script src="/ajax/Modules_Disclosure_Monthly_Fortnightly_Adhoc_Portfolios,App_Web_rhhbe0qb.ashx"></script>'
+    answer = (b"'<div class=\\'row\\'><a href=\\'/uploaddir/MonthlyPortfolio/monthlyportfolio_091126174611.xlsx\\' "
+              b"target=\\'_blank\\'><span>Monthly Portfolio Disclosure Equity &amp; Fund of Funds - Oct 2026</span></a>"
+              b"<a href=\\'/uploaddir/MonthlyPortfolio/monthlyportfolio_091126174648.xlsx\\'>Monthly Portfolio Disclosure "
+              b"Fixed Income - Oct 2026</a><a href=\\'/uploaddir/MonthlyPortfolio/monthlyportfolio_091026155031.xlsx\\'>"
+              b"Monthly Portfolio Disclosure Equity &amp; Fund of Funds - Sep 2026</a></div>'")
+    posted = []
+    monkeypatch.setattr(pl, "browser_get", lambda url, **k: R(page))
+
+    def post(url, **k):
+        posted.append((url, k.get("data")))
+        return R(answer)
+    monkeypatch.setattr(pl, "browser_post", post)
+    got = pl.fetch_listing(src, date(2026, 10, 31))
+    assert got == ["https://www.sundarammutual.com/uploaddir/MonthlyPortfolio/monthlyportfolio_091126174611.xlsx",
+                   "https://www.sundarammutual.com/uploaddir/MonthlyPortfolio/monthlyportfolio_091126174648.xlsx"]
+    assert posted[0] == ("https://www.sundarammutual.com/ajax/Modules_Disclosure_Monthly_Fortnightly_Adhoc_Portfolios,"
+                         "App_Web_rhhbe0qb.ashx?_method=GetCategory&_session=no", "Catid=Monthly")
+
+
+def test_lic_links():
+    src = next(s for s in ps.SOURCES if s["amc"] == "LIC Mutual Fund")
+    html = ("<a href='/assets/pdf/statuary_disclosure_new/21/LIC%20MF%20Monthly%20Debt%20Portfolio_Oct-26.xlsx'>Debt</a>"
+            "<a href='/assets/pdf/statuary_disclosure_new/21/LIC%20MF%20Monthly%20Equity%20Portfolio_Oct-26.xlsx'>Eq</a>"
+            "<a href='/assets/pdf/statuary_disclosure_new/21/LIC%20MF%20Monthly%20Equity%20Portfolio_Sep-26.xlsx'>Eq</a>")
+    got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 10, 31)))
+    assert [u.rsplit("/", 1)[1] for u in got] == ["LIC%20MF%20Monthly%20Debt%20Portfolio_Oct-26.xlsx",
+                                                 "LIC%20MF%20Monthly%20Equity%20Portfolio_Oct-26.xlsx"]
+    assert ps.fill(src["listing"], date(2026, 10, 31))["form"] == {"id": "639", "month": "10", "year": "2026"}
+
+
+def test_bajaj_nonce_fy_and_urls(monkeypatch):
+    """Bajaj Finserv (04-Dec-2026): WordPress nonce read off the page into the form; financial year field."""
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Bajaj Finserv Mutual Fund")
+    assert ps.fields(date(2026, 10, 31))["fy"] == "2026-27" and ps.fields(date(2027, 2, 28))["fy"] == "2026-27"
+
+    class R:
+        def __init__(self, body):
+            self.status_code, self.content = 200, body
+    page = b'<script>var ajax_obj = {"ajax_url":"https:\\/\\/www.bajajamc.com\\/wp-admin\\/admin-ajax.php","nonce":"a1b2c3d4e5"};</script>'
+    answer = (b'{"success":true,"data":{"html":"<span>Bajaj Finserv Mutual Fund_Monthly Portfolio as on 31 Oct 2026<\\/span>'
+              b'<a href=\\"https:\\/\\/media.bajajamc.com\\/wp-content\\/uploads\\/2026\\/11\\/Bajaj-Finserv-Mutual-'
+              b'Fund_Monthly-Portfolio-as-on-31-Oct-2026-1.xls\\" download>"}}')
+    sent = []
+    monkeypatch.setattr(pl, "browser_get", lambda url, **k: R(page))
+
+    def post(url, **k):
+        sent.append(k.get("data"))
+        return R(answer)
+    monkeypatch.setattr(pl, "browser_post", post)
+    assert pl.fetch_listing(src, date(2026, 10, 31)) == [
+        "https://media.bajajamc.com/wp-content/uploads/2026/11/Bajaj-Finserv-Mutual-Fund_Monthly-Portfolio-as-on-31-Oct-2026-1.xls"]
+    assert sent[0] == {"action": "bajaj_get_downloads", "nonce": "a1b2c3d4e5", "section_id": "757", "year": "2026-27",
+                       "month": "October"}
+
+
+def test_baroda_bnp_link():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Baroda BNP Paribas Mutual Fund")
+    html = ('<a href="/assets/download_documents/BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls">DOWNLOAD</a>'
+            '<a href="/assets/download_documents/YR56_20824.xlsx">DOWNLOAD</a>')
+    got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 10, 31)))
+    assert got == ["https://www.barodabnpparibasmf.in/assets/download_documents/BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls"]
+
+
+def test_pgim_equity_tab_only():
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "PGIM India Mutual Fund")
+    body = (b'{"resultInfo": {"resultCodeId": "1"}, "data": [{"tabName": "Equity", "tabId": 12, "content": ['
+            b'{"disclosureTab": 12, "title": "PGIM INDIA SMALL CAP FUND Oct 2026", '
+            b'"pdfPath": "https://www.pgimindia.com/api/v1/brochure/about-us/image/PGIM INDIA SMALL CAP FUND Oct 2026.xlsx"},'
+            b'{"disclosureTab": 12, "title": "PGIM INDIA SMALL CAP FUND Sep 2026", "pdfPath": "https://x/sep.xlsx"}]},'
+            b'{"tabName": "Debt", "tabId": 13, "content": [{"disclosureTab": 13, "title": "PGIM INDIA GILT FUND Oct 2026",'
+            b' "pdfPath": "https://x/gilt.xlsx"}]}]}')
+    got = find_files(src["listing"], body, date(2026, 10, 31), ps.link_pattern(src, date(2026, 10, 31)))
+    assert got == ["https://www.pgimindia.com/api/v1/brochure/about-us/image/PGIM INDIA SMALL CAP FUND Oct 2026.xlsx"]
+
+
+def test_360one_urls_and_dash_description():
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "360 ONE Mutual Fund")
+    body = (b'{\\"documents\\":[{\\"fileName\\":\\"October\\",\\"fileUrl\\":\\"https:\\/\\/x-docket.360.one\\/'
+            b'IN_MF_MONTHLY_PORTFOLIO_Oct2026_Final_fd3f005584.xlsx\\"},{\\"fileUrl\\":\\"https:\\/\\/x-docket.360.one\\/'
+            b'IN_MF_MONTHLY_PORTFOLIO_Oct2025_0cdb896b7c.xls\\"},{\\"fileUrl\\":\\"https:\\/\\/x-docket.360.one\\/'
+            b'MF_Portfolio_Overlap_Oct_2026_Monthly_98535454fd.xlsx\\"}]}')
+    assert find_files(src["listing"], body, date(2026, 10, 31), ps.link_pattern(src, date(2026, 10, 31))) == [
+        "https://x-docket.360.one/IN_MF_MONTHLY_PORTFOLIO_Oct2026_Final_fd3f005584.xlsx"]
+    jul = ps.link_pattern(src, date(2026, 7, 31))
+    assert jul.search("https://x/IN_MF_MONTHLY_PORTFOLIO_July2026_94296a0535.xls")
+    assert ps.link_pattern(src, date(2026, 4, 30)).search("https://x/IN_MF_MONTHLY_PORTFOLIO_Apr_2026_final_f3e5d29a9b.xlsx")
+    assert pp.clean_scheme_name("360 ONE Liquid Fund - An open ended liquid scheme. A relatively low") == "360 ONE Liquid Fund"
+    assert pp.clean_scheme_name("Invesco India Contra Fund\r\n(An open ended equity scheme)") == "Invesco India Contra Fund"
+    assert pp.clean_scheme_name("Kotak Equity Savings Fund - Regular") == "Kotak Equity Savings Fund - Regular"
+
+
+def test_whiteoak_strapi_listing():
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "WhiteOak Capital Mutual Fund")
+    body = (b'{"data": [{"attributes": {"doc_name": "WhiteOak Capital Flexi Cap Fund Monthly Portfolio Disclosure - 31st '
+            b'October2026", "doc_file": {"data": {"attributes": {"url": "https://content.whiteoakamc.com/WOC_Flexicap_Fund_Oct_2026_642142296d.xlsx"}}}}},'
+            b'{"attributes": {"doc_name": "WhiteOak Capital Flexi Cap Fund Monthly Portfolio Disclosure - 30th September 2026",'
+            b' "doc_file": {"data": {"attributes": {"url": "https://content.whiteoakamc.com/sep.xlsx"}}}}}]}')
+    assert find_files(src["listing"], body, date(2026, 10, 31), ps.link_pattern(src, date(2026, 10, 31))) == [
+        "https://content.whiteoakamc.com/WOC_Flexicap_Fund_Oct_2026_642142296d.xlsx"]
+    assert find_files(src["listing"], body, date(2026, 9, 30), ps.link_pattern(src, date(2026, 9, 30))) == [
+        "https://content.whiteoakamc.com/sep.xlsx"]
+
