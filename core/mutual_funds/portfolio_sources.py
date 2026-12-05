@@ -17,11 +17,18 @@
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
 #   "files": "*" walks the whole JSON for objects with the title key; "where": {key: value} keeps only matching ones;
+#   parse "anchors":    the answer is HTML (or an AjaxPro JS string of HTML); every <a> whose visible TEXT matches is a
+#                       file (Sundaram: the file names are only upload timestamps);
+#   "body": a raw request body (str) for a POST; "url_from": {"page", "regex"} -- read the page first and put the
+#           regex's first group where the URL / form / body has "{{found}}" (Sundaram's AjaxPro address changes with each
+#           release; Bajaj's listing needs the page's WordPress nonce);
+#   "each": [...] -- the URL has "{{each}}" and is read once per value, the files merged (Invesco: one listing per scheme
+#           category -- equity, hybrid, index funds, ETFs);
 #   "pages": N -- the URL has "{{page}}" (doubled braces: it survives the month fill) and pages 1..N are read until one
 #            adds no new file.
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
 # link -- a regex (str.format template: write regex braces doubled, e.g. \d{{1,2}}) every candidate must match.
-# FIELDS: {month}="october", {Month}="October", {mon}="oct", {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
+# FIELDS: {month}="october", {Month}="October", {mon}="oct", {Mon}="Oct", {fy}="2026-27" (Indian financial year), {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
 #         leading zero).
 #
 # Checked from Sashikant's browser on 28-Nov-2026 (Sep- and Oct-2026 files):
@@ -60,6 +67,47 @@
 #           the 3 MB literature JSON /api/literature/v1/responseLitJson?type=report under id MONTHLY-PORTFOLIO-DSCLR
 #           (title "ISIN as on 30 October 2026" -- the last business day, not always the month's last date); the
 #           download URL is "/download" + literatureHref.
+#   UTI (04-Dec-2026) -- one .zip a month from GET /api/get-consolidate-portfolio-disclosure?year=&month=October (JSON rows
+#           [{name "Consolidated Portfolio October 2026", url}], CloudFront file uti_mf_scheme_portfolios_31.10.2026_1.zip).
+#           The zip also has futures / dividend / risk-o-meter workbooks; the portfolios are "Sebi Exposure as on 31 Oct
+#           2026_FINAL.xlsx" (`member`): ONE sheet with all 87 schemes stacked, each opened by "SCHEME CODE<nnn>STARTS"
+#           and named "SCHEME: UTI - Large Cap Fund"; values in lakhs, stated only in the title line "(Market value in
+#           Lacs)" -- portfolio_parser.parse_sheet / unit hint.
+#   Sundaram (04-Dec-2026) -- the portfolio page builds its list with AjaxPro: POST "Catid=Monthly" to
+#           /ajax/Modules_Disclosure_Monthly_Fortnightly_Adhoc_Portfolios,App_Web_<hash>.ashx?_method=GetCategory&_session=no
+#           (the hash is read off the page each run). The answer is a JS string of HTML: per month two links, "Monthly
+#           Portfolio Disclosure Equity & Fund of Funds - Oct 2026" and "... Fixed Income - Oct 2026", files named only by
+#           upload time (/uploaddir/MonthlyPortfolio/monthlyportfolio_091126174611.xlsx) -- matched on the link text.
+#   LIC (04-Dec-2026) -- "Consolidated Portfolio" tab: POST form id=639 (Monthly) & month=10 & year=2026 to
+#           /downloads/consolidated-portfolio-files (X-Requested-With) returns HTML with two links, "LIC MF Monthly Equity
+#           Portfolio_Oct-26.xlsx" and "... Debt Portfolio_Oct-26.xlsx"; one sheet per scheme (33 + an index sheet).
+#   Bajaj Finserv (04-Dec-2026) -- WordPress: POST form action=bajaj_get_downloads, nonce (from the downloads page's
+#           ajax_obj), section_id=757 (Monthly Portfolio), year=2026-27 (financial year), month=October to
+#           /wp-admin/admin-ajax.php; JSON {data: {html}} with one link "Bajaj-Finserv-Mutual-Fund_Monthly-Portfolio-as-on-
+#           31-Oct-2026-1.xls" on media.bajajamc.com (an .xlsx inside), one sheet per scheme (25).
+#   Baroda BNP Paribas (04-Dec-2026) -- one workbook a month (an .xlsx named .xls, ~15 MB, 48 sheets),
+#           "BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls", linked in the monthly-portfolio page's own HTML -- only the
+#           latest month is there, so a month is loaded while it is the latest.
+#   PGIM India (04-Dec-2026) -- POST JSON {headerId: "", sectionId: "SECTION_747960037"} (Monthly Portfolio) to
+#           /api/v1/brochure/published/disclosure returns every month's files grouped by tab (Equity tab 12, Debt, Fund of
+#           Funds, Prior to June 2021); one .xlsx per scheme, title "PGIM INDIA SMALL CAP FUND Oct 2026", URL in pdfPath
+#           (has spaces). Hybrid / multi-asset schemes are in the Equity tab.
+#   360 ONE (04-Dec-2026) -- the downloads page's own HTML embeds every document as JSON (escaped), incl. "Monthly
+#           Portfolio 2026" files on x-docket.360.one: "IN_MF_MONTHLY_PORTFOLIO_Oct2026_Final_fd3f005584.xlsx" (some months
+#           .xls, "July2026", "Apr_2026"); one sheet per scheme, titles "360 ONE Liquid Fund - An open ended liquid ...".
+#   WhiteOak Capital (04-Dec-2026) -- Strapi CMS: GET cms.whiteoakamc.com/api/scheme-portfolios?filters[period][$eq]=Monthly
+#           (newest first, 100 a page = about three months); one .xlsx per scheme, doc_name "WhiteOak Capital Flexi Cap Fund
+#           Monthly Portfolio Disclosure - 31st October2026" (no space before the year), file URL in
+#           doc_file.data.attributes.url (content.whiteoakamc.com).
+#   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
+#           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
+#           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
+#           (empty until published), so the title pattern matches any scheme name. Sheet 1 is the SEBI statement, sheet 2
+#           a top-10 summary without ISINs (skipped).
+#   Kotak (04-Dec-2026) -- one workbook a month, one sheet per scheme (123 sheets, titles "Portfolio of Kotak Flexicap Fund
+#           as on 31-Oct-2026"), listed by GET /api/kotakapi/forms/user/getsubheaderList/417?option=51 (JSON subHeaderList,
+#           newest first, fortnightly files too -- the title pattern keeps the monthly "Consolidated SEBI Portfolio as on
+#           October 31, 2026"); file path in `content`, served from https://vatseelabs-s3.kotakmf.com/.
 
 SOURCES = [
     {
@@ -216,13 +264,151 @@ SOURCES = [
         },
         "link": r"^ISIN as on \d{{1,2}} {Month},? {year}$",
     },
+    {
+        "amc": "UTI Mutual Fund",
+        "listing": {
+            "url": "https://www.utimf.com/api/get-consolidate-portfolio-disclosure?year={year}&month={Month}",
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/plain, */*",
+                        "Referer": "https://www.utimf.com/downloads/consolidate-all-portfolio-disclosure"},
+            "parse": "json_files",
+            "files": ["rows"],
+            "title": ["name"],
+            "url_key": ["url"],
+        },
+        "link": r"^Consolidated Portfolio {Month},? {year}$",
+        "member": r"sebi exposure",
+    },
+    {
+        "amc": "Kotak Mahindra Mutual Fund",
+        "listing": {
+            "url": "https://www.kotakmf.com/api/kotakapi/forms/user/getsubheaderList/417?option=51&pagination=1&pageSize=120&pageNumber=1",
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/plain, */*",
+                        "Referer": "https://www.kotakmf.com/Information/forms-and-downloads"},
+            "parse": "json_files",
+            "files": ["subHeaderList"],
+            "title": ["subHeaderTitle"],
+            "url_key": ["content"],
+            "url_prefix": "https://vatseelabs-s3.kotakmf.com/",
+        },
+        "link": r"^Consolidated SEBI Portfolio as on {Month} \d{{1,2}},? {year}$",
+    },
+    {
+        "amc": "Invesco Mutual Fund",
+        "listing": {
+            "url": "https://www.invescomutualfund.com/api/CompleteMonthlyHoldings?year={year}&classification={{each}}",
+            "each": ["equity", "hybrid", "index-funds", "exchange-traded-fund"],
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/plain, */*",
+                        "Referer": "https://www.invescomutualfund.com/literature-forms/monthly-holdings/equity"},
+            "parse": "json_files",
+            "files": [],
+            "title": ["Name"],
+            "url_key": ["{Mon}Url"],
+        },
+        "link": r"\S",
+    },
+    {
+        "amc": "Sundaram Mutual Fund",
+        "listing": {
+            "url": "https://www.sundarammutual.com{{found}}?_method=GetCategory&_session=no",
+            "url_from": {"page": "https://www.sundarammutual.com/Monthly-Fortnightly-Adhoc-Portfolios",
+                         "regex": r"(/ajax/Modules_Disclosure_Monthly_Fortnightly_Adhoc_Portfolios,App_Web_[A-Za-z0-9.]+\.ashx)"},
+            "method": "POST",
+            "body": "Catid=Monthly",
+            "headers": {"Content-Type": "text/plain; charset=utf-8",
+                        "Referer": "https://www.sundarammutual.com/Monthly-Fortnightly-Adhoc-Portfolios"},
+            "parse": "anchors",
+            "base": "https://www.sundarammutual.com/",
+        },
+        "link": r"^Monthly Portfolio Disclosure .* - {Mon}[a-z]* {year}$",
+    },
+    {
+        "amc": "LIC Mutual Fund",
+        "listing": {
+            "url": "https://www.licmf.com/downloads/consolidated-portfolio-files",
+            "method": "POST",
+            "form": {"id": "639", "month": "{m}", "year": "{year}"},
+            "headers": {"Accept": "*/*", "X-Requested-With": "XMLHttpRequest",
+                        "Referer": "https://www.licmf.com/downloads/monthly-portfolio"},
+            "parse": "hrefs",
+        },
+        "link": r"LIC MF Monthly (Equity|Debt) Portfolio_{Mon}-{yy}\.xlsx$",
+    },
+    {
+        "amc": "Bajaj Finserv Mutual Fund",
+        "listing": {
+            "url": "https://www.bajajamc.com/wp-admin/admin-ajax.php",
+            "url_from": {"page": "https://www.bajajamc.com/downloads?portfolio=",
+                         "regex": r'ajax_obj\s*=\s*\{{[^}}]*"nonce"\s*:\s*"([A-Za-z0-9]+)"'},
+            "method": "POST",
+            "form": {"action": "bajaj_get_downloads", "nonce": "{{found}}", "section_id": "757", "year": "{fy}",
+                     "month": "{Month}"},
+            "headers": {"Accept": "*/*", "X-Requested-With": "XMLHttpRequest",
+                        "Referer": "https://www.bajajamc.com/downloads?portfolio="},
+            "parse": "urls",
+        },
+        "link": r"Monthly-Portfolio-as-on-\d{{1,2}}-{Mon}[a-z]*-{year}",
+    },
+    {
+        "amc": "Baroda BNP Paribas Mutual Fund",
+        "listing": {
+            "url": "https://www.barodabnpparibasmf.in/downloads/monthly-portfolio-scheme",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"BOBBNPMF_Monthly_Portfolio_\d{{2}}-{mm}-{year}[_\w]*\.xlsx?$",
+    },
+    {
+        "amc": "PGIM India Mutual Fund",
+        "listing": {
+            "url": "https://www.pgimindia.com/api/v1/brochure/published/disclosure",
+            "method": "POST",
+            "json": {"headerId": "", "sectionId": "SECTION_747960037"},
+            "headers": {"Accept": "application/json, text/plain, */*",
+                        "Referer": "https://www.pgimindia.com/mutual-funds/disclosures/Portfolios/Monthly-Portfolio"},
+            "parse": "json_files",
+            "files": "*",
+            "where": {"disclosureTab": 12},
+            "title": ["title"],
+            "url_key": ["pdfPath"],
+        },
+        "link": r" {Mon} {year}$",
+    },
+    {
+        "amc": "360 ONE Mutual Fund",
+        "listing": {
+            "url": "https://www.360.one/asset/mutual-funds/downloads/",
+            "method": "GET",
+            "parse": "urls",
+        },
+        "link": r"/IN_MF_MONTHLY_PORTFOLIO_(\d{{1,2}}_)?{Mon}[a-z]*_?{year}[_\w]*\.xlsx?$",
+    },
+    {
+        "amc": "WhiteOak Capital Mutual Fund",
+        "listing": {
+            "url": ("https://cms.whiteoakamc.com/api/scheme-portfolios?pagination[page]=1&pagination[pageSize]=100"
+                    "&sort[0]=published_date:desc&populate=*&filters[period][$eq]=Monthly"),
+            "method": "GET",
+            "headers": {"Accept": "application/json", "Origin": "https://mf.whiteoakamc.com",
+                        "Referer": "https://mf.whiteoakamc.com/"},
+            "parse": "json_files",
+            "files": ["data"],
+            "title": ["attributes", "doc_name"],
+            "url_key": ["attributes", "doc_file", "data", "attributes", "url"],
+        },
+        "link": r"Monthly Portfolio Disclosure\s*-\s*\d{{1,2}}(st|nd|rd|th)?\s*{Month}\s*{year}$",
+    },
 ]
 
 
 def fields(month_end):
     return {"month": month_end.strftime("%B").lower(), "Month": month_end.strftime("%B"),
             "mon": month_end.strftime("%b").lower(), "year": str(month_end.year), "yy": f"{month_end.year % 100:02d}", "mm": f"{month_end.month:02d}",
-            "m": str(month_end.month)}
+            "m": str(month_end.month), "Mon": month_end.strftime("%b"),
+            "fy": (f"{month_end.year}-{(month_end.year + 1) % 100:02d}" if month_end.month >= 4
+                   else f"{month_end.year - 1}-{month_end.year % 100:02d}")}
 
 
 def fill(template, month_end):
