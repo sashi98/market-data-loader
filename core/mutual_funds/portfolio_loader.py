@@ -137,7 +137,7 @@ def _discover(listing):
     """The listing request when a part of it must first be read off a page: GET url_from["page"], take
     url_from["regex"]'s first group and put it wherever the URL, form or body has "{found}" -- Sundaram's AjaxPro
     address carries a build hash that changes with every release of their site; Bajaj's WordPress listing needs the
-    page's nonce (ajax_obj.nonce)."""
+    page's nonce (bajajDownloads.nonce)."""
     spec = listing.get("url_from")
     url, form, body = listing["url"], listing.get("form"), listing.get("body")
     if not spec:

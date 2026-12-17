@@ -82,11 +82,12 @@
 #           /downloads/consolidated-portfolio-files (X-Requested-With) returns HTML with two links, "LIC MF Monthly Equity
 #           Portfolio_Oct-26.xlsx" and "... Debt Portfolio_Oct-26.xlsx"; one sheet per scheme (33 + an index sheet).
 #   Bajaj Finserv (04-Dec-2026) -- WordPress: POST form action=bajaj_get_downloads, nonce (from the downloads page's
-#           ajax_obj), section_id=757 (Monthly Portfolio), year=2026-27 (financial year), month=October to
+#           bajajDownloads -- since Dec-2026; the page's other nonce, ajax_obj, now gets HTTP 403), section_id=757 (Monthly Portfolio), year=2026-27 (financial year), month=October to
 #           /wp-admin/admin-ajax.php; JSON {data: {html}} with one link "Bajaj-Finserv-Mutual-Fund_Monthly-Portfolio-as-on-
 #           31-Oct-2026-1.xls" on media.bajajamc.com (an .xlsx inside), one sheet per scheme (25).
 #   Baroda BNP Paribas (04-Dec-2026) -- one workbook a month (an .xlsx named .xls, ~15 MB, 48 sheets),
-#           "BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls", linked in the monthly-portfolio page's own HTML -- only the
+#           "BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls" (from Nov-2026 "Monthly_Portfolio_BOBBNPMF_30th_Nov_21254.xls",
+#           no year -- safe because the page lists only the latest month), linked in the monthly-portfolio page's own HTML -- only the
 #           latest month is there, so a month is loaded while it is the latest.
 #   PGIM India (04-Dec-2026) -- POST JSON {headerId: "", sectionId: "SECTION_747960037"} (Monthly Portfolio) to
 #           /api/v1/brochure/published/disclosure returns every month's files grouped by tab (Equity tab 12, Debt, Fund of
@@ -119,7 +120,7 @@ SOURCES = [
             "parse": "hrefs",
             "base": "https://www.sbimf.com/portfolios",
         },
-        "link": r"all-schemes-monthly-portfolio---as-on-\d{{1,2}}(st|nd|rd|th)?-{month}-{year}\.xlsx(\?.*)?$",
+        "link": r"all-schemes-monthly-portfolio---as-on-\d{{1,2}}(st|nd|rd|th)?-{month}-{year}[0-9a-f-]*\.xlsx(\?.*)?$",
     },
     {
         "amc": "HDFC Mutual Fund",
@@ -341,7 +342,7 @@ SOURCES = [
         "listing": {
             "url": "https://www.bajajamc.com/wp-admin/admin-ajax.php",
             "url_from": {"page": "https://www.bajajamc.com/downloads?portfolio=",
-                         "regex": r'ajax_obj\s*=\s*\{{[^}}]*"nonce"\s*:\s*"([A-Za-z0-9]+)"'},
+                         "regex": r'bajajDownloads\s*=\s*\{{[^}}]*"nonce"\s*:\s*"([A-Za-z0-9]+)"'},
             "method": "POST",
             "form": {"action": "bajaj_get_downloads", "nonce": "{{found}}", "section_id": "757", "year": "{fy}",
                      "month": "{Month}"},
@@ -358,7 +359,7 @@ SOURCES = [
             "method": "GET",
             "parse": "hrefs",
         },
-        "link": r"BOBBNPMF_Monthly_Portfolio_\d{{2}}-{mm}-{year}[_\w]*\.xlsx?$",
+        "link": r"(BOBBNPMF_Monthly_Portfolio_\d{{2}}-{mm}-{year}|Monthly_Portfolio_BOBBNPMF_\d{{1,2}}(st|nd|rd|th)?_{Mon}[a-z]*)_\w*\.xlsx?$",
     },
     {
         "amc": "PGIM India Mutual Fund",

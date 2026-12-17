@@ -507,7 +507,9 @@ def test_bajaj_nonce_fy_and_urls(monkeypatch):
     class R:
         def __init__(self, body):
             self.status_code, self.content = 200, body
-    page = b'<script>var ajax_obj = {"ajax_url":"https:\\/\\/www.bajajamc.com\\/wp-admin\\/admin-ajax.php","nonce":"a1b2c3d4e5"};</script>'
+    # since Dec-2026 the page has two nonces: ajax_obj's now gets HTTP 403, the listing needs bajajDownloads'
+    page = (b'<script>var ajax_obj = {"ajax_url":"https:\\/\\/www.bajajamc.com\\/wp-admin\\/admin-ajax.php","nonce":"0000000000"};</script>'
+            b'<script>var bajajDownloads = {"ajaxUrl":"https:\\/\\/www.bajajamc.com\\/wp-admin\\/admin-ajax.php","nonce":"a1b2c3d4e5"};</script>')
     answer = (b'{"success":true,"data":{"html":"<span>Bajaj Finserv Mutual Fund_Monthly Portfolio as on 31 Oct 2026<\\/span>'
               b'<a href=\\"https:\\/\\/media.bajajamc.com\\/wp-content\\/uploads\\/2026\\/11\\/Bajaj-Finserv-Mutual-'
               b'Fund_Monthly-Portfolio-as-on-31-Oct-2026-1.xls\\" download>"}}')
@@ -530,6 +532,26 @@ def test_baroda_bnp_link():
             '<a href="/assets/download_documents/YR56_20824.xlsx">DOWNLOAD</a>')
     got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 10, 31)))
     assert got == ["https://www.barodabnpparibasmf.in/assets/download_documents/BOBBNPMF_Monthly_Portfolio_31-10-2026_20825.xls"]
+    # from Nov-2026 the name has no year and puts the month as "30th_Nov"
+    html = ('<a href="https://www.barodabnpparibasmf.in/assets/download_documents/Monthly_Portfolio_BOBBNPMF_30th_Nov_21254.xls">D</a>'
+            '<a href="/assets/download_documents/YR56_21253.xlsx">D</a>')
+    nov = ps.link_pattern(src, date(2026, 11, 30))
+    assert find_links(html, src["listing"]["url"], nov) == [
+        "https://www.barodabnpparibasmf.in/assets/download_documents/Monthly_Portfolio_BOBBNPMF_30th_Nov_21254.xls"]
+    assert find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 10, 31))) == []
+
+
+def test_sbi_id_glued_after_year():
+    """SBI's Nov-2026 file name has a GUID right after the year; debt fortnightly files stay out."""
+    from core.mutual_funds.portfolio_loader import find_files
+    sbi = ps.SOURCES[0]
+    nov = date(2026, 11, 30)
+    listing = ps.fill(sbi["listing"], nov)
+    html = ('<a href="/docs/default-source/scheme-portfolios/all-schemes-monthly-portfolio---as-on-30th-november-2026'
+            '178a56e5-b4b8-4f5f-9e4d-94d0d77aaa7c.xlsx?sfvrsn=1891a80e_2">x</a>'
+            '<a href="/docs/default-source/scheme-portfolios/debt-schemes-fortnightly-portfolio---as-on-30th-november-2026.xlsx">y</a>')
+    got = find_files(listing, html.encode(), nov, ps.link_pattern(sbi, nov))
+    assert len(got) == 1 and "november-2026178a56e5" in got[0], got
 
 
 def test_pgim_equity_tab_only():
