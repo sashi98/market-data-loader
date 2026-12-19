@@ -658,3 +658,81 @@ def test_quantum_anchor_text():
     nov = date(2026, 11, 30)
     assert find_files(src["listing"], html.encode(), nov, ps.link_pattern(src, nov)) == [
         "https://www.quantumamc.com/FileCDN/FactSheet/51ba6f00-8c66-4786-b970-b33df69f383a.xlsx"]
+
+
+def test_groww_urls():
+    """Groww (19-Dec-2026): file URLs in __NEXT_DATA__, name forms vary; fortnightly skipped."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Groww Mutual Fund")
+    b = "https://assets-netstorage.growwmf.in/compliance_docs/Statutory%20Disclosure/Portfolio/2026%20-2027/"
+    page = ('<script id="__NEXT_DATA__">{"f":["' + b + 'Monthly%20Portfolio-%20Nov%2030%202026.xlsx","'
+            + b + 'Fortnightly%20Portfolio%20-%20November%2030,%202026.xlsx","'
+            + b + 'Monthly%20Portfolio%20-%20September%2030,%202026.xlsx","'
+            + b + 'Monthly%20Portfolio-%20May%2031,%202026.xlsx"]}</script>')
+    pick = lambda d: find_files(src["listing"], page.encode(), d, ps.link_pattern(src, d))  # noqa: E731
+    assert pick(date(2026, 11, 30)) == [b + "Monthly%20Portfolio-%20Nov%2030%202026.xlsx"]
+    assert pick(date(2026, 9, 30)) == [b + "Monthly%20Portfolio%20-%20September%2030,%202026.xlsx"]
+    assert pick(date(2026, 5, 31)) == [b + "Monthly%20Portfolio-%20May%2031,%202026.xlsx"]
+
+
+def test_helios_scheme_files():
+    """Helios (19-Dec-2026): one file per scheme in the page HTML; fortnightly files skipped."""
+    src = next(s for s in ps.SOURCES if s["amc"] == "Helios Mutual Fund")
+    b = "/wp-content/uploads/2026/12/"
+    names = ["helios-small-cap-fund-monthly-portfolio-as-on-30th-november-2026.xlsx",
+             "helios-overnight-fund-fortnightly-portfolio-as-on-30th-november-2026.xls",
+             "helios-overnight-fund-monthly-portfolio-as-on-30th-november-2026.xlsx",
+             "Helios-Small-Cap-Fund-28th-February-2026.xlsx"]
+    html = "".join(f'<a href="{b}{n}">x</a>' for n in names)
+    pick = lambda d: [u.rsplit("/", 1)[-1] for u in find_links(html, src["listing"]["url"], ps.link_pattern(src, d))]  # noqa: E731
+    assert pick(date(2026, 11, 30)) == [names[0], names[2]]
+    assert pick(date(2026, 2, 28)) == [names[3]]
+
+
+def test_samco_monthly_files():
+    """Samco (19-Dec-2026): one .xlsx per scheme, two copies of each link -- only amc_documents/ taken."""
+    src = next(s for s in ps.SOURCES if s["amc"] == "Samco Mutual Fund")
+    names = ["amc_documents/IN_MF_MONTHLY_PORTFOLIO_November_2026_Samco_Flexicap_Fund_1796878960.xlsx",
+             "amc-document-download/IN_MF_MONTHLY_PORTFOLIO_November_2026_Samco_Flexicap_Fund_1796878960.xlsx",
+             "amc_documents/IN_MF_Portfolio_Monthly_Fortnightly_OvernightFund_30112026_1796362055.xlsx",
+             "amc_documents/IN_MF_HY_PORTFOLIO_March_2026_SAMCOMULTIASSETALLOCATIONFUND_1775806369.xlsx",
+             "amc_documents/IN_MF_MONTHLY_PORTFOLIO_October_2026_Samco_Special_Opportunities_Fund_1794226838.xlsx"]
+    html = "".join(f'<a href="https://media.samcomf.com/scomamc/{n}">x</a>' for n in names)
+    got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 11, 30)))
+    assert got == ["https://media.samcomf.com/scomamc/" + names[0]]
+
+
+def test_shriram_monthly_file():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Shriram Mutual Fund")
+    b = ("https://www.shriramamc.in/uploads/Statutory-disclosure/Monthly--Fortnightly--Weekly-Portfolio-of-Scheme(s)/"
+         "Monthly-Portfolio-for-the-Financial-Year/2026-2027/")
+    html = (f'<a id="x" target="_blank" title="Download" href="{b}Monthly-Portfolio-Shriram-Mutual-Fund-November-2026.xls">D</a>'
+            f'<a href="{b}Monthly-Portfolio-Shriram-Mutual-Fund-October-2026.xls">D</a>')
+    assert find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 11, 30))) == [
+        b + "Monthly-Portfolio-Shriram-Mutual-Fund-November-2026.xls"]
+
+
+def test_taurus_two_ids_from_page(monkeypatch):
+    """Taurus (19-Dec-2026): year and month Drupal term ids both read off the page into the listing URL."""
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Taurus Mutual Fund")
+
+    class R:
+        def __init__(self, body):
+            self.status_code, self.content = 200, body
+    page = (b'<select name="field_monthly_portfolio_target_id"><option value="All">Select Year</option>'
+            b'<option value="567">2026</option><option value="558">2025</option></select>'
+            b'<select name="field_month_target_id"><option value="All">Select Month</option>'
+            b'<option value="290">October</option><option value="291">November</option></select>')
+    answer = (b'<a href="/sites/default/files/downloads/Taurus_Mid_Cap_Fund_Monthly_Portfolio_Report_Performance_November_2026.xlsx">D</a>'
+              b'<a href="/sites/default/files/downloads/SAI.pdf">D</a>')
+    asked = []
+
+    def get(url, **k):
+        asked.append(url)
+        return R(answer if "target_id" in url else page)
+    monkeypatch.setattr(pl, "browser_get", get)
+    got = pl.fetch_listing(src, date(2026, 11, 30))
+    assert asked[-1].endswith("?field_monthly_portfolio_target_id=567&field_month_target_id=291"), asked
+    assert got == ["https://taurusmutualfund.com/sites/default/files/downloads/"
+                   "Taurus_Mid_Cap_Fund_Monthly_Portfolio_Report_Performance_November_2026.xlsx"]

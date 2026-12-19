@@ -14,6 +14,7 @@
 #   parse "next_data":  the answer is a Next.js page; its embedded __NEXT_DATA__ JSON is read like "json_files".
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
+#   "url_from" may also use "{{found2}}", "{{found3}}" ... for the regex's later groups (Taurus);
 #   "url_replace": [[old, new], ...] -- text replaced in each file URL of a JSON listing (Aditya Birla: CDN host -> site host);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
@@ -115,6 +116,22 @@
 #           report-union-small-cap-fund-30-11-2026.xlsx (older months "31.10.2022", "?sfvrsn=" suffix).
 #   Quantum (19-Dec-2026) -- the combined-portfolio page's own HTML links one .xlsx a month for all funds, file name a
 #           GUID (FileCDN/FactSheet/51ba6f00-....xlsx), link text "November 2026 - All Funds" (last 20 months).
+#   Groww (19-Dec-2026) -- the portfolio page's own HTML (__NEXT_DATA__) carries every file URL on
+#           assets-netstorage.growwmf.in: one .xlsx a month, ".../2026 -2027/Monthly Portfolio- Nov 30 2026.xlsx" (also
+#           "Monthly Portfolio - September 30, 2026.xlsx"; fortnightly files skipped by the "Monthly" prefix).
+#   Helios (19-Dec-2026) -- the portfolio-disclosure page's own HTML links one file per scheme and month (~235 monthly,
+#           plus fortnightly ones, skipped): "helios-small-cap-fund-monthly-portfolio-as-on-30th-november-2026.xlsx" (case
+#           and wording vary: "Helios-Small-Cap-Fund-28th-February-2026.xlsx"; some .xls).
+#   Samco (19-Dec-2026) -- the statutory-disclosure page's own HTML links every document (~7,000 links, each twice:
+#           media.samcomf.com/scomamc/amc_documents/ and an amc-document-download/ copy -- only the first is taken): one
+#           .xlsx per scheme, "IN_MF_MONTHLY_PORTFOLIO_November_2026_Samco_Flexicap_Fund_1796878960.xlsx" (overnight fund's
+#           monthly/fortnightly and half-yearly files skipped).
+#   Shriram (19-Dec-2026) -- the statutory-disclosures page's own HTML links the current financial year's monthly
+#           files: one .xls a month, ".../Monthly-Portfolio-for-the-Financial-Year/2026-2027/Monthly-Portfolio-Shriram-
+#           Mutual-Fund-November-2026.xls".
+#   Taurus (19-Dec-2026) -- Drupal view: GET /monthly-portfolio?field_monthly_portfolio_target_id=<year term id>&field_
+#           month_target_id=<month term id> (2026 = 567, November = 291 -- read off the page's dropdowns each run) lists
+#           one .xlsx per scheme (8): "Taurus_Mid_Cap_Fund_Monthly_Portfolio_Report_Performance_November_2026.xlsx".
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -462,6 +479,55 @@ SOURCES = [
             "parse": "anchors",   # file names are GUIDs; the link text says the month
         },
         "link": r"^{Month} {year} - All Funds$",
+    },
+    {
+        "amc": "Groww Mutual Fund",
+        "listing": {
+            "url": "https://growwmf.in/statutory-disclosure/portfolio",
+            "method": "GET",
+            "parse": "urls",   # every file URL is in the page's __NEXT_DATA__
+        },
+        "link": r"/Monthly Portfolio\s*-\s*{Mon}[a-z]*\s+\d{{1,2}},?\s+{year}\.xlsx?$",
+    },
+    {
+        "amc": "Helios Mutual Fund",
+        "listing": {
+            "url": "https://www.heliosmf.in/portfolio-disclosure/",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/helios-(?![^/]*fortnightly)[^/]*-\d{{1,2}}(st|nd|rd|th)?-{month}-{year}\.xlsx?$",
+    },
+    {
+        "amc": "Samco Mutual Fund",
+        "listing": {
+            "url": "https://www.samcomf.com/StatutoryDisclosure",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/amc_documents/IN_MF_MONTHLY_PORTFOLIO_{Month}_{year}_[^/]+\.xlsx?$",
+    },
+    {
+        "amc": "Shriram Mutual Fund",
+        "listing": {
+            "url": "https://www.shriramamc.in/investor-statutory-disclosures",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/Monthly-Portfolio-Shriram-Mutual-Fund-{Month}-{year}\.xlsx?$",
+    },
+    {
+        "amc": "Taurus Mutual Fund",
+        "listing": {
+            "url": ("https://taurusmutualfund.com/monthly-portfolio"
+                    "?field_monthly_portfolio_target_id={{found}}&field_month_target_id={{found2}}"),
+            # Drupal term ids of the year and the month, read off the page's own two dropdowns (year first)
+            "url_from": {"page": "https://taurusmutualfund.com/monthly-portfolio",
+                         "regex": r'value="(\d+)"[^>]*>\s*{year}\s*<[\s\S]*?value="(\d+)"[^>]*>\s*{Month}\s*<'},
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"_Monthly_Portfolio_[^/]*_{Month}_{year}\.xlsx?$",
     },
 ]
 

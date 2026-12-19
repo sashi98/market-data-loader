@@ -148,7 +148,12 @@ def _discover(listing):
     m = re.search(spec["regex"], r.content.decode("utf-8", errors="replace")) if r.status_code == 200 else None
     if not m:
         raise RuntimeError(f"could not find {spec['regex']!r} on {spec['page']} (HTTP {r.status_code})")
-    put = lambda v: v.replace("{found}", m.group(1)) if isinstance(v, str) else v  # noqa: E731
+    def put(v):   # "{found}" = the regex's first group; "{found2}", "{found3}" ... = its later groups (Taurus: year + month ids)
+        if not isinstance(v, str):
+            return v
+        for i in range(len(m.groups()), 1, -1):
+            v = v.replace("{found%d}" % i, m.group(i) or "")
+        return v.replace("{found}", m.group(1))
     return put(url), ({k: put(v) for k, v in form.items()} if isinstance(form, dict) else form), put(body)
 
 
