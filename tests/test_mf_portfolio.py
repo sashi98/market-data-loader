@@ -646,3 +646,15 @@ def test_union_month_folder():
     got = find_files(src["listing"], page.encode(), nov, ps.link_pattern(src, nov))
     assert [u.rsplit("/", 1)[-1] for u in got] == ["monthly-portfolio-report-union-small-cap-fund-30-11-2026.xlsx",
                                                    "monthly-portfolio-report-union-gilt-fund-30-11-2026.xlsx"]  # "?sfvrsn=" dropped
+
+
+def test_quantum_anchor_text():
+    """Quantum (19-Dec-2026): GUID file names, the month is in the link text."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Quantum Mutual Fund")
+    html = ('<li> <a href="https://www.quantumamc.com/FileCDN/FactSheet/51ba6f00-8c66-4786-b970-b33df69f383a.xlsx" '
+            'class="policy-btn" target="_blank" onclick="GTMcodeforxml(\'x\', \'y\')"> November 2026 - All Funds </a></li>'
+            '<li> <a href="https://www.quantumamc.com/FileCDN/FactSheet/d7640e47-e38d-4ad9-8737-30e8ec2bafff.xlsx"> October 2026 - All Funds</a></li>')
+    nov = date(2026, 11, 30)
+    assert find_files(src["listing"], html.encode(), nov, ps.link_pattern(src, nov)) == [
+        "https://www.quantumamc.com/FileCDN/FactSheet/51ba6f00-8c66-4786-b970-b33df69f383a.xlsx"]

@@ -113,6 +113,8 @@
 #   Union (19-Dec-2026) -- every month's files are in the monthly-portfolio page's own HTML (~1,650 since 2022), inside a
 #           script ({ Title: "Monthly Portfolio Report Union Gilt Fund 30-11-2026", Url: "https://..." }), not as hrefs: one .xlsx per scheme (32), in a folder per month: .../fund-portfolio/november-2026/monthly-portfolio-
 #           report-union-small-cap-fund-30-11-2026.xlsx (older months "31.10.2022", "?sfvrsn=" suffix).
+#   Quantum (19-Dec-2026) -- the combined-portfolio page's own HTML links one .xlsx a month for all funds, file name a
+#           GUID (FileCDN/FactSheet/51ba6f00-....xlsx), link text "November 2026 - All Funds" (last 20 months).
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -451,6 +453,15 @@ SOURCES = [
             "parse": "urls",   # the links are in a script (Url: "https://...xlsx"), not in hrefs
         },
         "link": r"/{month}-{year}/monthly-portfolio-report-[^/]+\.xlsx?(\?.*)?$",
+    },
+    {
+        "amc": "Quantum Mutual Fund",
+        "listing": {
+            "url": "https://www.quantumamc.com/portfolio/combined/-1/1/0/0",
+            "method": "GET",
+            "parse": "anchors",   # file names are GUIDs; the link text says the month
+        },
+        "link": r"^{Month} {year} - All Funds$",
     },
 ]
 
