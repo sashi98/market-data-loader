@@ -15,6 +15,7 @@
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
 #   "url_from" may also use "{{found2}}", "{{found3}}" ... for the regex's later groups (Taurus);
+#   parse "regex": listing["pairs"] = a regex with two groups (title, url), run on the page text with \\" unescaped;
 #   "url_replace": [[old, new], ...] -- text replaced in each file URL of a JSON listing (Aditya Birla: CDN host -> site host);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
@@ -132,6 +133,22 @@
 #   Taurus (19-Dec-2026) -- Drupal view: GET /monthly-portfolio?field_monthly_portfolio_target_id=<year term id>&field_
 #           month_target_id=<month term id> (2026 = 567, November = 291 -- read off the page's dropdowns each run) lists
 #           one .xlsx per scheme (8): "Taurus_Mid_Cap_Fund_Monthly_Portfolio_Report_Performance_November_2026.xlsx".
+#   Old Bridge (20-Dec-2026) -- the statutory-disclosures page's own HTML links one .xlsx per scheme (3):
+#           "uploads/OBMF_Flexi_Cap_Portfolio_Nov_26_f09321650b.xlsx" (September is "Sept_26"; overlap, dashboard and
+#           half-yearly files skipped).
+#   Zerodha (20-Dec-2026) -- zerodhafundhouse.com/resources/disclosures (redirects to zerodhacasefunds.com): the page's
+#           __NEXT_DATA__ lists every report {name, url}; monthly portfolios one .xlsx per scheme, name "ZE100- Monthly
+#           Portfolio November 2026", url on assets.zerodhafundhouse.com with plain spaces (encoded by url_replace).
+#   Unifi (20-Dec-2026) -- the statutory-documents page's own HTML links one .xlsx per scheme and month under "Monthly
+#           Portfolio Disclosure": "fund-sheets/MP-Unifi-Flexi-Cap-Fund-30112026.xlsx" (FN- fortnightly, HY files skipped).
+#   The Wealth Company (20-Dec-2026) -- the monthly portfolio-documents page carries its list in escaped Next.js data:
+#           {"name":"Monthly - The Wealth Company Small Cap Fund - Nov 30, 2026\n", ..., "attachment":{"url":"/uploads/
+#           Monthly_portfolio_Small_Cap_e30da1107d.xlsx"}} (latest month only, file names say nothing of the month) -- read
+#           with parse "regex" (title, url pairs).
+#   Angel One (20-Dec-2026) -- the downloads page's own HTML links one .xlsx per scheme (11, mostly index funds / ETFs) on
+#           cms.angelonemf.com: ".../formidable/20/Monthly-Portfolio-November-2026-Angel-One-Nifty-50-Index-Fund.xlsx".
+#   Capitalmind (20-Dec-2026) -- the statutory-disclosures page's own HTML links one .xlsx per scheme (4):
+#           "uploads/CMFLEXI_Monthly_Portfolio_Disclosure_November_2026_3750730c77.xlsx" (some months "August_31_2026").
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -528,6 +545,66 @@ SOURCES = [
             "parse": "hrefs",
         },
         "link": r"_Monthly_Portfolio_[^/]*_{Month}_{year}\.xlsx?$",
+    },
+    {
+        "amc": "Old Bridge Mutual Fund",
+        "listing": {
+            "url": "https://oldbridgemf.com/statutory-disclosures.html",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/OBMF_[A-Za-z_]+?_Portfolio_{Mon}[a-z]*_{yy}_[0-9a-f]+\.xlsx?$",
+    },
+    {
+        "amc": "Zerodha Mutual Fund",
+        "listing": {
+            "url": "https://www.zerodhafundhouse.com/resources/disclosures/",
+            "method": "GET",
+            "parse": "next_data",
+            "files": "*",             # every {name, url} object in the page data (the report groups move around)
+            "title": ["name"],
+            "url_key": ["url"],
+            "url_replace": [[" ", "%20"]],   # the file URLs carry plain spaces
+        },
+        "link": r"^[A-Z0-9]+\s*-\s*Monthly Portfolio {Month} {year}$",
+    },
+    {
+        "amc": "Unifi Mutual Fund",
+        "listing": {
+            "url": "https://unifimf.com/statutorydocuments/",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/MP-[^/]+-\d{{2}}{mm}{year}\.xlsx?$",
+    },
+    {
+        "amc": "The Wealth Company Mutual Fund",
+        "listing": {
+            "url": "https://www.wealthcompanyamc.in/literature-forms/portfolio-documents/monthly/",
+            "method": "GET",
+            "parse": "regex",
+            "pairs": r'"name":"([^"]*)"[^{{}}]*?"attachment":\{{[^}}]*?"url":"([^"]+)"',
+            "base": "https://www.wealthcompanyamc.in/",
+        },
+        "link": r"^Monthly - .+ - {Mon}[a-z]* \d{{1,2}}, {year}$",
+    },
+    {
+        "amc": "Angel One Mutual Fund",
+        "listing": {
+            "url": "https://www.angelonemf.com/downloads",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/Monthly-Portfolio-{Month}-{year}-[^/]+\.xlsx?$",
+    },
+    {
+        "amc": "Capitalmind Mutual Fund",
+        "listing": {
+            "url": "https://capitalmindmf.com/statutory-disclosures.html",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"/CM[A-Z]+_Monthly_Portfolio_Disclosure_{Month}_(\d{{1,2}}_)?{year}_[0-9a-f]+\.xlsx?$",
     },
 ]
 

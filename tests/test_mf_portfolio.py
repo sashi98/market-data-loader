@@ -736,3 +736,78 @@ def test_taurus_two_ids_from_page(monkeypatch):
     assert asked[-1].endswith("?field_monthly_portfolio_target_id=567&field_month_target_id=291"), asked
     assert got == ["https://taurusmutualfund.com/sites/default/files/downloads/"
                    "Taurus_Mid_Cap_Fund_Monthly_Portfolio_Report_Performance_November_2026.xlsx"]
+
+
+def test_old_bridge_scheme_files():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Old Bridge Mutual Fund")
+    names = ["OBMF_Flexi_Cap_Portfolio_Nov_26_f09321650b.xlsx", "OBMF_Focused_Portfolio_Nov_26_b353bc96cf.xlsx",
+             "Monthly_Overlap_November_2026_368a7605cf.xlsx", "Scheme_Dashboard_Nov_26_b69d184c50.xlsx",
+             "OBMF_Flexi_Cap_Portfolio_Sept_26_0cfdd46aac.xlsx", "OBMF_Half_Yearly_Financials_Sept_26_d321798b04.xlsx"]
+    html = "".join(f'<a href="https://oldbridgemf.com/uploads/{n}">Download</a>' for n in names)
+    pick = lambda d: [u.rsplit("/", 1)[-1] for u in find_links(html, src["listing"]["url"], ps.link_pattern(src, d))]  # noqa: E731
+    assert pick(date(2026, 11, 30)) == names[:2]
+    assert pick(date(2026, 9, 30)) == [names[4]]
+
+
+def test_zerodha_next_data_names():
+    """Zerodha (20-Dec-2026): every report in __NEXT_DATA__, matched on name; spaces in the URL encoded."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Zerodha Mutual Fund")
+    a = "https://assets.zerodhafundhouse.com/statutory-reports/portfolio-disclosures/"
+    page = ('<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"initialReports":[{"data":[]},'
+            '{"data":[{"files":['
+            '{"id":"1","name":"ZE100- Monthly Portfolio November 2026","url":"' + a + 'ZE100- Monthly Portfolio November 2026.xlsx"},'
+            '{"id":"2","name":"ZELSS - Monthly Portfolio November 2026","url":"' + a + 'ZELSS - Monthly Portfolio November 2026.xlsx"},'
+            '{"id":"3","name":"ZELSS - Monthly Portfolio October 2026","url":"' + a + 'ZELSS - Monthly Portfolio October 2026.xlsx"},'
+            '{"id":"4","name":"Top 10 Holdings by Issuer as on November 30 2026","url":"x.xlsx"}]}]}]}}}</script>')
+    nov = date(2026, 11, 30)
+    assert find_files(src["listing"], page.encode(), nov, ps.link_pattern(src, nov)) == [
+        a + "ZE100-%20Monthly%20Portfolio%20November%202026.xlsx", a + "ZELSS%20-%20Monthly%20Portfolio%20November%202026.xlsx"]
+
+
+def test_unifi_mp_files():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Unifi Mutual Fund")
+    names = ["MP-Unifi-Dynamic-Asset-Allocation-Fund-30112026.xlsx", "MP-Unifi-Flexi-Cap-Fund-30112026.xlsx",
+             "FN-Unifi-Liquid-Fund-30112026.xlsx", "MP-Unifi-Flexi-Cap-Fund-31102026.xlsx",
+             "Unifi-Flexi-Cap-Fund-HY-31032026.xlsx"]
+    html = "".join(f'<a href="https://unifimf.com/wp-content/uploads/fund-sheets/{n}">x</a>' for n in names)
+    got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 11, 30)))
+    assert [u.rsplit("/", 1)[-1] for u in got] == names[:2]
+
+
+def test_wealth_company_regex_pairs():
+    """The Wealth Company (20-Dec-2026): (name, attachment url) pairs in escaped Next.js data."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "The Wealth Company Mutual Fund")
+    page = (r'self.__next_f.push([1,"{\"downloads\":[{\"uploadDate\":\"2026-12-08\",\"id\":3642,'
+            r'\"name\":\"Monthly - The Wealth Company Small Cap Fund - Nov 30, 2026\\n\",\"email_trigger\":true,'
+            r'\"attachment\":{\"id\":7208,\"url\":\"/uploads/Monthly_portfolio_Small_Cap_e30da1107d.xlsx\"}},'
+            r'{\"id\":3624,\"name\":\"Monthly - The Wealth Company Large \u0026 Mid Cap Fund - Nov 30, 2026\",'
+            r'\"attachment\":{\"id\":7209,\"url\":\"/uploads/Monthly_portfolio_Large_and_M_Id_Cap_99061234af.xlsx\"}},'
+            r'{\"id\":3500,\"name\":\"Monthly - The Wealth Company Small Cap Fund - Oct 31, 2026\",'
+            r'\"attachment\":{\"id\":7100,\"url\":\"/uploads/Monthly_portfolio_Small_Cap_old.xlsx\"}}]}"])')
+    nov = date(2026, 11, 30)
+    assert find_files(ps.fill(src["listing"], nov), page.encode(), nov, ps.link_pattern(src, nov)) == [
+        "https://www.wealthcompanyamc.in/uploads/Monthly_portfolio_Small_Cap_e30da1107d.xlsx",
+        "https://www.wealthcompanyamc.in/uploads/Monthly_portfolio_Large_and_M_Id_Cap_99061234af.xlsx"]
+
+
+def test_angel_one_scheme_files():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Angel One Mutual Fund")
+    b = "https://cms.angelonemf.com/amc-cms/wp-content/uploads/formidable/20/"
+    names = ["Monthly-Portfolio-November-2026-Angel-One-Nifty-50-Index-Fund.xlsx", "Monthly-AAUM-Nov-2025.xls",
+             "Monthly-Portfolio-October-2026-Angel-One-Nifty-50-Index-Fund.xlsx"]
+    html = "".join(f'<a href="{b}{n}">Download</a>' for n in names)
+    assert find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 11, 30))) == [b + names[0]]
+
+
+def test_capitalmind_scheme_files():
+    src = next(s for s in ps.SOURCES if s["amc"] == "Capitalmind Mutual Fund")
+    names = ["CMFLEXI_Monthly_Portfolio_Disclosure_November_2026_3750730c77.xlsx",
+             "CMLIQ_Monthly_Portfolio_Disclosure_November_2026_719a8adffe.xlsx",
+             "CMFLEXI_Monthly_Portfolio_Disclosure_August_31_2026_305f4f8af1.xlsx",
+             "Product_Dashboard_November_2026_53a265eede.xlsx"]
+    html = "".join(f'<a href="https://capitalmindmf.com/uploads/{n}">Download</a>' for n in names)
+    pick = lambda d: [u.rsplit("/", 1)[-1] for u in find_links(html, src["listing"]["url"], ps.link_pattern(src, d))]  # noqa: E731
+    assert pick(date(2026, 11, 30)) == names[:2]
+    assert pick(date(2026, 8, 31)) == [names[2]]
