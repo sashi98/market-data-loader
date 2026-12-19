@@ -596,3 +596,37 @@ def test_whiteoak_strapi_listing():
     assert find_files(src["listing"], body, date(2026, 9, 30), ps.link_pattern(src, date(2026, 9, 30))) == [
         "https://content.whiteoakamc.com/sep.xlsx"]
 
+
+
+def test_aditya_birla_title_match():
+    """Aditya Birla (19-Dec-2026): JSON AccordionList, matched on the title (file names change every month)."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Aditya Birla Sun Life Mutual Fund")
+    body = ('{"ReturnCode":"1","ReturnMsg":"Record Retrived Successfully!","AccordionList":['
+            '{"ResourceLink":"Monthly Portfolios as on November 30, 2026","pdfUrl":"https://abcscprod.azureedge.net/-/media/bsl/files/'
+            'resources/monthly-portfolio/2026/30112026_abslmf_monthlydisclosure.zip"},'
+            '{"ResourceLink":"Monthly Portfolios as on October 31, 2026","pdfUrl":"https://abcscprod.azureedge.net/-/media/bsl/files/'
+            'resources/monthly-portfolio/2026/31102026_abslmf--monthlydisclosure.zip"},'
+            '{"ResourceLink":"Monthly Portfolios as on November 30, 2025","pdfUrl":"https://abcscprod.azureedge.net/x/sebi_monthly_portfolio-30-nov-2025.zip"}]}')
+    nov = date(2026, 11, 30)
+    got = find_files(src["listing"], body.encode(), nov, ps.link_pattern(src, nov))
+    assert got == ["https://mutualfund.adityabirlacapital.com/-/media/bsl/files/resources/monthly-portfolio/2026/30112026_abslmf_monthlydisclosure.zip"]
+    oct26 = date(2026, 10, 31)
+    assert find_files(src["listing"], body.encode(), oct26, ps.link_pattern(src, oct26))[0].endswith("31102026_abslmf--monthlydisclosure.zip")
+
+
+def test_dsp_month_end_zip_names():
+    """DSP (19-Dec-2026): month-end zips in the page HTML, names change form; fortnightly debt files skipped."""
+    src = next(s for s in ps.SOURCES if s["amc"] == "DSP Mutual Fund")
+    base = "/media/pages/mandatory-disclosures/portfolio-disclosures/x-1/"
+    names = ["dsp-monthend-portfolio-as-on-30-november-2026.zip", "dsp-monthend-portfolio-as-on-31-aug-2026.zip",
+             "monthend-portfolios_31_july_2026.zip", "monthend-portfolio-31march2026.zip",
+             "monthend-portfolio-february-28-2026.zip", "monthend-portfolio-november-2025.zip",
+             "dsp-isin-debt-fortnightly-portfolio-as-on-30-nov-2026.xlsx"]
+    html = "".join(f'<a href="{base}{n}">x</a>' for n in names)
+    pick = lambda d: [u.rsplit("/", 1)[-1] for u in find_links(html, src["listing"]["url"], ps.link_pattern(src, d))]  # noqa: E731
+    assert pick(date(2026, 11, 30)) == ["dsp-monthend-portfolio-as-on-30-november-2026.zip"]
+    assert pick(date(2026, 8, 31)) == ["dsp-monthend-portfolio-as-on-31-aug-2026.zip"]
+    assert pick(date(2026, 7, 31)) == ["monthend-portfolios_31_july_2026.zip"]
+    assert pick(date(2026, 3, 31)) == ["monthend-portfolio-31march2026.zip"]
+    assert pick(date(2026, 2, 28)) == ["monthend-portfolio-february-28-2026.zip"]

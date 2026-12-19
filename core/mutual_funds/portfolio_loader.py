@@ -117,6 +117,8 @@ def find_files(listing, body, month_end, pattern):
             continue
         if listing.get("url_prefix") and not str(url).lower().startswith("http"):
             url = listing["url_prefix"] + quote(str(url), safe="/:%")
+        for old, new in listing.get("url_replace") or []:   # e.g. Aditya Birla: CDN host that does not resolve -> site host
+            url = str(url).replace(old, new)
         if url not in out:
             out.append(url)
     return out
