@@ -271,7 +271,8 @@ def run_portfolio_step(env, month_end, only_missing=True, force=False, amc=None)
         return
     sources = portfolio_sources.SOURCES
     if amc:   # one-off runs: only the fund houses whose name contains this text (testing a new fund house)
-        sources = [s for s in sources if amc.lower() in s["amc"].lower()]
+        wanted = [w.strip().lower() for w in amc.split(",") if w.strip()]   # "Groww,Helios" = either
+        sources = [s for s in sources if any(w in s["amc"].lower() for w in wanted)]
         if not sources:
             logger.error(f"  [SKIPPED] no fund house in portfolio_sources has {amc!r} in its name.")
             return
@@ -397,7 +398,8 @@ def run():
     parser.add_argument("--portfolios", default=None, metavar="YYYY-MM",
                         help="One-off: load every fund house's scheme portfolio of that month (reloads changed files), then exit.")
     parser.add_argument("--amc", default=None, metavar="TEXT",
-                        help="With --portfolios: only the fund houses whose name contains TEXT (e.g. \"Aditya Birla\").")
+                        help="With --portfolios: only the fund houses whose name contains TEXT; several separated by commas "
+                             "(e.g. \"Aditya Birla,DSP\").")
     parser.add_argument("--backfill-days", type=int, default=None,
                         help="One-off: load AMFI NAV history of the last N days (resumable), then exit.")
     args = parser.parse_args()
