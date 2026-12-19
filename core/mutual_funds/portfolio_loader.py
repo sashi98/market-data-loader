@@ -96,6 +96,15 @@ def find_files(listing, body, month_end, pattern):
             if pattern.search(unquote(url)) and url not in out:
                 out.append(url)
         return out
+    if listing["parse"] == "regex":   # (title, url) pairs found by listing["pairs"] in the page text, \" unescaped first
+        text = body.decode("utf-8", errors="replace").replace('\\"', '"').replace("\\/", "/")
+        out = []
+        for title, url in re.findall(listing["pairs"], text):
+            title = re.sub(r"\\+([nrt]|$)", " ", title).strip()   # escaped \n / trailing backslashes
+            url = urljoin(listing.get("base") or listing["url"], unescape(url))
+            if pattern.search(title) and url not in out:
+                out.append(url)
+        return out
     text = body.decode("utf-8", errors="replace")
     if listing["parse"] == "next_data":
         m = _NEXT_DATA.search(text)
