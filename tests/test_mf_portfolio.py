@@ -630,3 +630,19 @@ def test_dsp_month_end_zip_names():
     assert pick(date(2026, 7, 31)) == ["monthend-portfolios_31_july_2026.zip"]
     assert pick(date(2026, 3, 31)) == ["monthend-portfolio-31march2026.zip"]
     assert pick(date(2026, 2, 28)) == ["monthend-portfolio-february-28-2026.zip"]
+
+
+def test_union_month_folder():
+    """Union (19-Dec-2026): one .xlsx per scheme in a folder per month, listed in a script of the page (not hrefs)."""
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "Union Mutual Fund")
+    base = "https://www.unionmf.com/docs/default-source/funddetail-downloads/fund-portfolio/"
+    page = ('<script>items.push({ Title: "Monthly Portfolio Report Union Small Cap Fund 30-11-2026", Url: "'
+            f'{base}november-2026/monthly-portfolio-report-union-small-cap-fund-30-11-2026.xlsx" }});'
+            f'items.push({{ Title: "x", Url: "{base}november-2026/monthly-portfolio-report-union-gilt-fund-30-11-2026.xlsx?sfvrsn=1" }});'
+            f'items.push({{ Title: "x", Url: "{base}october-2026/monthly-portfolio-report-union-liquid-fund-31-10-2026.xlsx" }});'
+            f'items.push({{ Title: "x", Url: "{base}november-2025/monthly-portfolio-report-union-midcap-fund-30.11.2025.xlsx" }});</script>')
+    nov = date(2026, 11, 30)
+    got = find_files(src["listing"], page.encode(), nov, ps.link_pattern(src, nov))
+    assert [u.rsplit("/", 1)[-1] for u in got] == ["monthly-portfolio-report-union-small-cap-fund-30-11-2026.xlsx",
+                                                   "monthly-portfolio-report-union-gilt-fund-30-11-2026.xlsx"]  # "?sfvrsn=" dropped
