@@ -34,6 +34,7 @@
 #   python mf_scheduler_main.py --once   # one NAV run now, then exit (first test run)
 #   python mf_scheduler_main.py --portfolios 2026-10   # one-off: scheme portfolios of that month (TMT-MDL-US-0008)
 #   python mf_scheduler_main.py --portfolios 2026-10 --force   # same, reloading unchanged files too (after a reader fix)
+#   python mf_scheduler_main.py --portfolios 2026-11 --amc "Aditya Birla"   # same, only the fund houses whose name has that text
 #   python mf_scheduler_main.py --backfill-days 365   # one-off: NAV history of the last N days (7-day chunks,
 #                                                     # resumable -- chunks already loaded are skipped), then exit
 #
@@ -260,7 +261,7 @@ def previous_month_end(today):
     return today.replace(day=1) - timedelta(days=1)
 
 
-def run_portfolio_step(env, month_end, only_missing=True, force=False):
+def run_portfolio_step(env, month_end, only_missing=True, force=False, amc=None):
     """Scheme portfolios of month_end for every fund house in portfolio_sources (only those not loaded yet when
     only_missing). Logged as an MF_PORTFOLIO run with a coverage line."""
     missing = _with_conn(env, mfdb.missing_portfolio_tables)
@@ -269,6 +270,11 @@ def run_portfolio_step(env, month_end, only_missing=True, force=False):
                      f"once so Liquibase 035 creates them, then run again.")
         return
     sources = portfolio_sources.SOURCES
+    if amc:   # one-off runs: only the fund houses whose name contains this text (testing a new fund house)
+        sources = [s for s in sources if amc.lower() in s["amc"].lower()]
+        if not sources:
+            logger.error(f"  [SKIPPED] no fund house in portfolio_sources has {amc!r} in its name.")
+            return
     if only_missing:
         loaded = _with_conn(env, mfdb.portfolio_amcs_loaded, month_end)
         sources = [s for s in sources if s["amc"] not in loaded]
@@ -390,6 +396,8 @@ def run():
                         help="With --portfolios: reload every file even when unchanged (after a reader fix).")
     parser.add_argument("--portfolios", default=None, metavar="YYYY-MM",
                         help="One-off: load every fund house's scheme portfolio of that month (reloads changed files), then exit.")
+    parser.add_argument("--amc", default=None, metavar="TEXT",
+                        help="With --portfolios: only the fund houses whose name contains TEXT (e.g. \"Aditya Birla\").")
     parser.add_argument("--backfill-days", type=int, default=None,
                         help="One-off: load AMFI NAV history of the last N days (resumable), then exit.")
     args = parser.parse_args()
@@ -411,7 +419,7 @@ def run():
             y, m = (int(x) for x in args.portfolios.split("-"))
             month_end = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1))
             wait_while_other_jobs_run(env)
-            run_portfolio_step(env, month_end, only_missing=False, force=args.force)
+            run_portfolio_step(env, month_end, only_missing=False, force=args.force, amc=args.amc)
             return
 
         if args.backfill_days:

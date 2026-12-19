@@ -14,6 +14,7 @@
 #   parse "next_data":  the answer is a Next.js page; its embedded __NEXT_DATA__ JSON is read like "json_files".
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
+#   "url_replace": [[old, new], ...] -- text replaced in each file URL of a JSON listing (Aditya Birla: CDN host -> site host);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
 #   "files": "*" walks the whole JSON for objects with the title key; "where": {key: value} keeps only matching ones;
@@ -100,6 +101,15 @@
 #           (newest first, 100 a page = about three months); one .xlsx per scheme, doc_name "WhiteOak Capital Flexi Cap Fund
 #           Monthly Portfolio Disclosure - 31st October2026" (no space before the year), file URL in
 #           doc_file.data.attributes.url (content.whiteoakamc.com).
+#   Aditya Birla Sun Life (19-Dec-2026) -- the portfolio page fills its list by script: GET
+#           /postlogin/CustomApi/Resources/FactsheetAccordionById?id=<Monthly Portfolio item>&ctype=...&month=%20&year=0
+#           (no cookie) returns JSON AccordionList, every month since years (214), title "Monthly Portfolios as on November
+#           30, 2026", pdfUrl on abcscprod.azureedge.net: a .zip with one .xls workbook (file names change every month,
+#           so the title is matched).
+#   DSP (19-Dec-2026) -- every month's zip is linked in the portfolio-disclosures page's own HTML (debt fortnightly files
+#           too, skipped by the "monthend-portfolio" prefix); names change form ("dsp-monthend-portfolio-as-on-30-november-
+#           2026.zip", "monthend-portfolios_31_july_2026.zip", "monthend-portfolio-31march2026.zip"); the zip holds "DSP
+#           Equity ISIN Portfolio as on 30 Nov 2026.xlsx" and a Debt one (both read; only equity holdings are kept).
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -400,6 +410,35 @@ SOURCES = [
             "url_key": ["attributes", "doc_file", "data", "attributes", "url"],
         },
         "link": r"Monthly Portfolio Disclosure\s*-\s*\d{{1,2}}(st|nd|rd|th)?\s*{Month}\s*{year}$",
+    },
+    {
+        "amc": "Aditya Birla Sun Life Mutual Fund",
+        "listing": {
+            "url": ("https://mutualfund.adityabirlacapital.com/postlogin/CustomApi/Resources/FactsheetAccordionById"
+                    "?id=3ccab227-9de5-4494-b78d-2b4f7c0c054a"
+                    "&ctype=%2Fsitecore%2Fcontent%2FRoot%2FBSL%2FLibrary%2FLists%2FFAQ%2FCustomer%20Types%2FIndividual"
+                    "&month=%20&year=0"),
+            "method": "GET",
+            "headers": {"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+                        "Referer": "https://mutualfund.adityabirlacapital.com/forms-and-downloads/portfolio"},
+            "parse": "json_files",
+            "files": ["AccordionList"],
+            "title": ["ResourceLink"],
+            "url_key": ["pdfUrl"],
+            # pdfUrl is on abcscprod.azureedge.net, which does not resolve everywhere (Azure CDN); the page links the same
+            # path on the site's own host
+            "url_replace": [["https://abcscprod.azureedge.net/", "https://mutualfund.adityabirlacapital.com/"]],
+        },
+        "link": r"^Monthly Portfolios? as on {Month} \d{{1,2}},? {year}$",
+    },
+    {
+        "amc": "DSP Mutual Fund",
+        "listing": {
+            "url": "https://www.dspim.com/mandatory-disclosures/portfolio-disclosures",
+            "method": "GET",
+            "parse": "hrefs",
+        },
+        "link": r"monthend-portfolios?[^/]*{mon}[a-z]*[^/]*{year}[^/]*\.zip$",
     },
 ]
 
