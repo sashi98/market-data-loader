@@ -110,6 +110,9 @@
 #           too, skipped by the "monthend-portfolio" prefix); names change form ("dsp-monthend-portfolio-as-on-30-november-
 #           2026.zip", "monthend-portfolios_31_july_2026.zip", "monthend-portfolio-31march2026.zip"); the zip holds "DSP
 #           Equity ISIN Portfolio as on 30 Nov 2026.xlsx" and a Debt one (both read; only equity holdings are kept).
+#   Union (19-Dec-2026) -- every month's files are in the monthly-portfolio page's own HTML (~1,650 since 2022), inside a
+#           script ({ Title: "Monthly Portfolio Report Union Gilt Fund 30-11-2026", Url: "https://..." }), not as hrefs: one .xlsx per scheme (32), in a folder per month: .../fund-portfolio/november-2026/monthly-portfolio-
+#           report-union-small-cap-fund-30-11-2026.xlsx (older months "31.10.2022", "?sfvrsn=" suffix).
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -439,6 +442,15 @@ SOURCES = [
             "parse": "hrefs",
         },
         "link": r"monthend-portfolios?[^/]*{mon}[a-z]*[^/]*{year}[^/]*\.zip$",
+    },
+    {
+        "amc": "Union Mutual Fund",
+        "listing": {
+            "url": "https://www.unionmf.com/about-us/downloads/monthly-portfolio",
+            "method": "GET",
+            "parse": "urls",   # the links are in a script (Url: "https://...xlsx"), not in hrefs
+        },
+        "link": r"/{month}-{year}/monthly-portfolio-report-[^/]+\.xlsx?(\?.*)?$",
     },
 ]
 
