@@ -149,6 +149,9 @@
 #           cms.angelonemf.com: ".../formidable/20/Monthly-Portfolio-November-2026-Angel-One-Nifty-50-Index-Fund.xlsx".
 #   Capitalmind (20-Dec-2026) -- the statutory-disclosures page's own HTML links one .xlsx per scheme (4):
 #           "uploads/CMFLEXI_Monthly_Portfolio_Disclosure_November_2026_3750730c77.xlsx" (some months "August_31_2026").
+#   NJ (20-Dec-2026) -- GET /njmutualfundws/api/njmf-download?nme=127 (the "Monthly Portfolio Disclosure" downloads page)
+#           answers JSON groups per financial year, one .xlsx per scheme: ".../api/download/NJ-MF-Monthly-Portfolio-NJFCP-
+#           November-2026-20261209063413.xlsx" (older years use other names; only the current pattern is matched).
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -605,6 +608,16 @@ SOURCES = [
             "parse": "hrefs",
         },
         "link": r"/CM[A-Z]+_Monthly_Portfolio_Disclosure_{Month}_(\d{{1,2}}_)?{year}_[0-9a-f]+\.xlsx?$",
+    },
+    {
+        "amc": "NJ Mutual Fund",
+        "listing": {
+            "url": "https://www.njmutualfund.com/njmutualfundws/api/njmf-download?nme=127",
+            "method": "GET",
+            "headers": {"Accept": "application/json", "Referer": "https://www.njmutualfund.com/njmf-download?nme=127"},
+            "parse": "urls",
+        },
+        "link": r"/NJ-MF-Monthly-Portfolio-[A-Z]+-{Month}-{year}-\d+\.xlsx?$",
     },
 ]
 

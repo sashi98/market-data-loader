@@ -811,3 +811,16 @@ def test_capitalmind_scheme_files():
     pick = lambda d: [u.rsplit("/", 1)[-1] for u in find_links(html, src["listing"]["url"], ps.link_pattern(src, d))]  # noqa: E731
     assert pick(date(2026, 11, 30)) == names[:2]
     assert pick(date(2026, 8, 31)) == [names[2]]
+
+
+def test_nj_json_urls():
+    from core.mutual_funds.portfolio_loader import find_files
+    src = next(s for s in ps.SOURCES if s["amc"] == "NJ Mutual Fund")
+    a = "https://www.njmutualfund.com/njmutualfundws/api/download/"
+    body = ('[{"id":221,"name":"Monthly Portfolio Disclosure 2026-2027","files":['
+            '{"id":1197,"label":"NJ_MF_Monthly_Portfolio_NJFCP_November_2026","linkType":"file","url":"'
+            + a + 'NJ-MF-Monthly-Portfolio-NJFCP-November-2026-20261209063413.xlsx"},'
+            '{"id":1190,"label":"x","linkType":"file","url":"' + a + 'NJ-MF-Monthly-Portfolio-NJFCP-October-2026-20261108063413.xlsx"}]}]')
+    nov = date(2026, 11, 30)
+    assert find_files(ps.fill(src["listing"], nov), body.encode(), nov, ps.link_pattern(src, nov)) == [
+        a + "NJ-MF-Monthly-Portfolio-NJFCP-November-2026-20261209063413.xlsx"]
