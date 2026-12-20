@@ -16,6 +16,7 @@
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
 #   "url_from" may also use "{{found2}}", "{{found3}}" ... for the regex's later groups (Taurus);
 #   parse "regex": listing["pairs"] = a regex with two groups (title, url), run on the page text with \\" unescaped;
+#   "unwrap": [key, ...] -- the answer is JSON and the HTML to read sits under that key (quant);
 #   "url_replace": [[old, new], ...] -- text replaced in each file URL of a JSON listing (Aditya Birla: CDN host -> site host);
 #   "token": {"url", "json", "path", "header", "prefix"} -- a public (no login) API token fetched first and sent in that
 #            header (Axis);
@@ -152,6 +153,15 @@
 #   NJ (20-Dec-2026) -- GET /njmutualfundws/api/njmf-download?nme=127 (the "Monthly Portfolio Disclosure" downloads page)
 #           answers JSON groups per financial year, one .xlsx per scheme: ".../api/download/NJ-MF-Monthly-Portfolio-NJFCP-
 #           November-2026-20261209063413.xlsx" (older years use other names; only the current pattern is matched).
+#   HSBC (20-Dec-2026) -- the information-library page's own HTML (~4.6 MB) links every document; monthly portfolios are
+#           one .xlsx per scheme (45) in a folder per month-end, link without extension: ".../-/media/files/attachments/
+#           india/mutual-funds/portfolios/document-30112026/hsbc-small-cap-fund-30-nov-2026" (text "HSBC Small Cap Fund 30
+#           November 2026"); the file is an .xlsx (read by content).
+#   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
+#           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
+#           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
+#           /Admin/disclouser/Monthly_Portfolio_Nov_30112026.xlsx (names vary). ("MONTHLY PORTFOLIO - FUND - WISE" = per
+#           scheme files, not used.)
 #   Invesco (04-Dec-2026) -- one .xlsx per scheme, listed by GET /api/CompleteMonthlyHoldings?year=&classification= (one
 #           call per category: equity 18, hybrid 5, index-funds 4, exchange-traded-fund 4; fund-of-funds hold overseas
 #           funds, no Indian shares). Each JSON row is a scheme {Name, JanUrl .. DecUrl}: the month's file is "<Mon>Url"
@@ -618,6 +628,30 @@ SOURCES = [
             "parse": "urls",
         },
         "link": r"/NJ-MF-Monthly-Portfolio-[A-Z]+-{Month}-{year}-\d+\.xlsx?$",
+    },
+    {
+        "amc": "HSBC Mutual Fund",
+        "listing": {
+            "url": "https://www.assetmanagement.hsbc.co.in/en/mutual-funds/investor-resources/information-library",
+            "method": "GET",
+            "parse": "hrefs",   # ~4.6 MB page, ~6,000 document links
+            "timeout": 240,     # the page can take minutes to start answering (dev 20-Dec: two 75 s timeouts)
+        },
+        "link": r"/mutual-funds/portfolios/document-\d{{2}}{mm}{year}/[^/?]+$",
+    },
+    {
+        "amc": "quant Mutual Fund",
+        "listing": {
+            "url": "https://quantmutual.com/statutorydisclosures.aspx/displaydisclouser",
+            "method": "POST",
+            "body": "{{id:'{year}',cat:'MONTHLY PORTFOLIO'}}",
+            "headers": {"Content-Type": "application/json; charset=utf-8", "X-Requested-With": "XMLHttpRequest",
+                        "Referer": "https://quantmutual.com/statutory-disclosures"},
+            "unwrap": ["d"],
+            "parse": "anchors",   # link text "November 2026"; file names vary ("Monthly_Portfolio_Nov_30112026.xlsx")
+            "base": "https://quantmutual.com/",
+        },
+        "link": r"^{Month} {year}$",
     },
 ]
 
