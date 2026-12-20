@@ -824,3 +824,35 @@ def test_nj_json_urls():
     nov = date(2026, 11, 30)
     assert find_files(ps.fill(src["listing"], nov), body.encode(), nov, ps.link_pattern(src, nov)) == [
         a + "NJ-MF-Monthly-Portfolio-NJFCP-November-2026-20261209063413.xlsx"]
+
+
+def test_hsbc_month_folder():
+    src = next(s for s in ps.SOURCES if s["amc"] == "HSBC Mutual Fund")
+    b = "/en/mutual-funds/investor-resources/-/media/files/attachments/india/mutual-funds/portfolios/"
+    links = [b + "document-30112026/hsbc-small-cap-fund-30-nov-2026", b + "document-31102026/hsbc-small-cap-fund-31-oct-2026",
+             b + "document-30112026/hsbc-arbitrage-fund-30-nov-2026", "/en/x/factsheet-30112026.pdf"]
+    html = "".join(f'<a href="{u}">x</a>' for u in links)
+    got = find_links(html, src["listing"]["url"], ps.link_pattern(src, date(2026, 11, 30)))
+    assert [u.rsplit("/", 1)[-1] for u in got] == ["hsbc-small-cap-fund-30-nov-2026", "hsbc-arbitrage-fund-30-nov-2026"]
+
+
+def test_quant_page_method_unwrap(monkeypatch):
+    """quant (20-Dec-2026): POST body with the year, JSON {"d": html} unwrapped, matched on the link text."""
+    import json as _json
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "quant Mutual Fund")
+
+    class R:
+        def __init__(self, body):
+            self.status_code, self.content = 200, body
+    html = ("<ul><li><a href='/Admin/disclouser/Monthly_Portfolio_Nov_30112026.xlsx' target='_blank'>November 2026</a></li>"
+            "<li><a href='/Admin/disclouser/Monthly_Portfolio_30102026.xlsx'>October 2026</a></li></ul>")
+    answer = _json.dumps({"d": html}).replace("<", "\\u003c").replace(">", "\\u003e").encode()
+    sent = []
+
+    def post(url, **k):
+        sent.append(k.get("data"))
+        return R(answer)
+    monkeypatch.setattr(pl, "browser_post", post)
+    assert pl.fetch_listing(src, date(2026, 11, 30)) == ["https://quantmutual.com/Admin/disclouser/Monthly_Portfolio_Nov_30112026.xlsx"]
+    assert "id:'2026',cat:'MONTHLY PORTFOLIO'" in str(sent[0])

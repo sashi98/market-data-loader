@@ -84,6 +84,8 @@ def _dig(obj, path):
 
 def find_files(listing, body, month_end, pattern):
     """The month's file URLs from one listing answer (bytes), per listing["parse"]."""
+    if listing.get("unwrap"):   # JSON answer whose HTML sits in one key (quant's ASP.NET page method: {"d": "<a ...>"})
+        body = (_dig(json.loads(body.decode("utf-8", errors="replace")), listing["unwrap"]) or "").encode("utf-8")
     if listing.get("parse") == "anchors":
         return find_anchor_links(body.decode("utf-8", errors="replace"), listing.get("base") or listing["url"], pattern)
     if listing.get("parse", "hrefs") == "hrefs":
@@ -175,9 +177,9 @@ def _read_listing(listing):
         if listing.get("method", "GET").upper() == "POST":
             r = browser_post(url, headers=headers, json=listing.get("json"),
                              data=form if form is not None else body,
-                             timeout=(15, 60))
-        else:
-            r = browser_get(url, headers=headers, timeout=(15, 60))
+                             timeout=(15, listing.get("timeout", 60)))
+        else:   # listing["timeout"]: seconds to wait for a slow listing page (HSBC: ~4.6 MB)
+            r = browser_get(url, headers=headers, timeout=(15, listing.get("timeout", 60)))
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code} for {url}")
         return r.content
