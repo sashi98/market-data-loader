@@ -946,3 +946,12 @@ def test_alphagrep_month_in_file_name():
         {"title": "October Report", "file": {"url": "/uploads/October_2026_f0f15b88df.xls"}}]}).encode()
     assert _files_of("AlphaGrep Mutual Fund", body) == [
         "https://cmsweb.alphagrepmf.ai/uploads/Alpha_Grep_Mutual_Fund_Flexi_Cap_Fund_Monthly_Portfolio_Report_Nov_2026_042fd96a29.xls"]
+
+
+def test_trust_monthly_title():
+    """Trust (22-Dec-2026): GetData resultSetArray, title "... as on 30.11.2026", absolute fileurl."""
+    import json
+    body = json.dumps({"resultSetObject": None, "resultSetArray": [
+        {"title": "TRUSTMF Monthly Portfolio Report as on 30.11.2026", "fileurl": "https://www.trustmf.com/docs/Monthly Port_20261209161431.xlsx"},
+        {"title": "TRUSTMF Monthly Portfolio Report as on 31.10.2026", "fileurl": "https://www.trustmf.com/docs/Monthly Port_20261109132549.xlsx"}]}).encode()
+    assert _files_of("Trust Mutual Fund", body) == ["https://www.trustmf.com/docs/Monthly Port_20261209161431.xlsx"]
