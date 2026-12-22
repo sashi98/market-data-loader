@@ -889,3 +889,25 @@ def test_bank_of_india_relative_file_paths():
     body = (b'{"d":"[{\\"Title\\":\\"MONTHLY-PORTFOLIO - 30-NOVEMBER-2026\\",\\"Url\\":\\"\\/Uploads\\/'
             b'monthly-portfolio---30-november-2026.xlsx\\"},{\\"Url\\":\\"\\/Uploads\\/monthly-portfolio---31-october-2026.xlsx\\"}]"}')
     assert pl.find_files(listing, body, me, pattern) == ["https://www.boimf.in/Uploads/monthly-portfolio---30-november-2026.xlsx"]
+
+
+def test_choice_report_date_listing():
+    """Choice (22-Dec-2026): every scheme's reports in one answer; the month's files are picked by report_date."""
+    import json
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Choice Mutual Fund")
+    me = date(2026, 11, 30)
+    listing, pattern = ps.fill(src["listing"], me), ps.link_pattern(src, me)
+    body = json.dumps({"data": [
+        {"scheme_name": "Choice Nifty 50 Index Fund", "reports": [
+            {"report_date": "2026-11-30", "financial_year": "2026-27",
+             "file_path": "portfolio-reports/1796712315-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Nifty-50.xlsx"},
+            {"report_date": "2026-10-31", "financial_year": "2026-27",
+             "file_path": "portfolio-reports/1794039966-Choice_Mutual_Fund_Monthly_Portfolio_Report_October_2026_Nifty-50.xlsx"}]},
+        {"scheme_name": "Choice Large & Mid Cap Fund", "reports": [
+            {"report_date": "2026-11-30", "financial_year": "2026-27",
+             "file_path": "portfolio-reports/1796725688-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Large_Midcap_Fund.xlsx"}]},
+    ], "filter_count": 2, "total_count": 3}).encode()
+    assert sorted(pl.find_files(listing, body, me, pattern)) == [
+        "https://doc.choicemf.com/portfolio-reports/1796712315-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Nifty-50.xlsx",
+        "https://doc.choicemf.com/portfolio-reports/1796725688-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Large_Midcap_Fund.xlsx"]

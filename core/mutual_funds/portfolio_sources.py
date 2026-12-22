@@ -167,6 +167,11 @@
 #           null, toDate: null, LibraryName: "InvestorCorner", folderName: "MONTHLY PORTFOLIO", CategoryValue: "no"} to
 #           /AjaxService.asmx/GetDocuments (no cookie); newest first, 10 a page, titles "MONTHLY-PORTFOLIO - 30-NOVEMBER-2026"
 #           (Sep: "30-SEP-2026"), one workbook a month ("monthly-portfolio---30-november-2026.xlsx").
+#   Choice (22-Dec-2026) -- Disclosures -> Monthly Portfolio: POST JSON {} to /api/monthly-portfolio-report/portfolio-
+#           website-list returns every month of every scheme: data[{scheme_name, reports[{report_date "2026-11-30",
+#           financial_year, file_path "portfolio-reports/<upload time>-Choice_..._November_2026_Large_Midcap_Fund.xlsx"}]}];
+#           files on doc.choicemf.com. One .xlsx per scheme (5 in Nov-2026; Gold ETF and Overnight hold no stocks). File
+#           names change form month to month, so the report date is matched.
 #   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
 #           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
 #           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
@@ -706,6 +711,22 @@ SOURCES = [
             "base": "https://www.boimf.in/",
         },
         "link": r"monthly[-_ ]*portfolio[-_ ]*\d{{1,2}}[-_ ]*({month}|{mon})[-_ ]*{year}[^/]*\.(xlsx?|zip)$",
+    },
+    {
+        "amc": "Choice Mutual Fund",
+        "listing": {
+            "url": "https://choicemf.com/api/monthly-portfolio-report/portfolio-website-list",
+            "method": "POST",
+            "json": {},
+            "headers": {"Accept": "application/json, text/plain, */*", "Origin": "https://choicemf.com",
+                        "Referer": "https://choicemf.com/disclosures/monthly-portfolio"},
+            "parse": "json_files",
+            "files": "*",
+            "title": ["report_date"],
+            "url_key": ["file_path"],
+            "url_prefix": "https://doc.choicemf.com/",
+        },
+        "link": r"^{year}-{mm}-\d{{2}}$",
     },
 ]
 
