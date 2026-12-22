@@ -182,6 +182,11 @@
 #   AlphaGrep (22-Dec-2026) -- Strapi CMS: GET cmsweb.alphagrepmf.ai/api/portfolios?populate=* -- titles have no year
 #           ("November Report"), but every file name carries month and year ("..._Report_Nov_2026_<hash>.xls",
 #           "October_2026_<hash>.xls"), relative "/uploads/..." on cmsweb. One .xls per scheme (3).
+#   Trust (22-Dec-2026) -- Disclosures -> Portfolio Disclosures: POST JSON {systemQueryFileName: "disclosuresweb.xml",
+#           tagName: "GetDisclosureByType", ..., replaceField: "_slug_", replaceValue: "portfolio-monthly-disclosure"} to
+#           /api/api/Trust/GetData (the page asks for all four portfolio slugs; monthly alone is enough); JSON resultSetArray
+#           [{title "TRUSTMF Monthly Portfolio Report as on 30.11.2026", fileurl (absolute, on trustmf.com)}], newest first,
+#           every month since launch. One workbook a month. (21/22-Dec the site answered 204 No Content for a while.)
 #   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
 #           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
 #           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
@@ -773,6 +778,23 @@ SOURCES = [
             "url_prefix": "https://cmsweb.alphagrepmf.ai",
         },
         "link": r"[/_]({Month}|{Mon})_{year}_[0-9a-f]+\.xlsx?$",
+    },
+    {
+        "amc": "Trust Mutual Fund",
+        "listing": {
+            "url": "https://www.trustmf.com/api/api/Trust/GetData",
+            "method": "POST",
+            "json": {"systemQueryFileName": "disclosuresweb.xml", "tagName": "GetDisclosureByType", "searchField": "",
+                     "searchValue": "", "sortField": "uploaddate", "sortDirection": "DESC", "replaceField": "_slug_",
+                     "replaceValue": "portfolio-monthly-disclosure"},
+            "headers": {"Accept": "*/*", "Origin": "https://www.trustmf.com",
+                        "Referer": "https://www.trustmf.com/disclosures?activeTab=portfolio-disclosures"},
+            "parse": "json_files",
+            "files": ["resultSetArray"],
+            "title": ["title"],
+            "url_key": ["fileurl"],
+        },
+        "link": r"Monthly Portfolio Report as on {d}\.{mm}\.{year}$",
     },
 ]
 
