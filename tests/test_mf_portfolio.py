@@ -856,3 +856,25 @@ def test_quant_page_method_unwrap(monkeypatch):
     monkeypatch.setattr(pl, "browser_post", post)
     assert pl.fetch_listing(src, date(2026, 11, 30)) == ["https://quantmutual.com/Admin/disclouser/Monthly_Portfolio_Nov_30112026.xlsx"]
     assert "id:'2026',cat:'MONTHLY PORTFOLIO'" in str(sent[0])
+
+
+def test_discover_puts_found_into_headers(monkeypatch):
+    """Navi (22-Dec-2026): the page's WordPress nonce goes into the Wp-Nonce header; the page itself is read without it."""
+    from core.mutual_funds import portfolio_loader as pl
+    seen = {}
+
+    class R:
+        status_code = 200
+        content = b'<script>var nv = {"nonce":"0e95c9a0a1"};</script>'
+
+    def fake_get(url, headers=None, timeout=None):
+        seen["page_headers"] = headers
+        return R()
+
+    monkeypatch.setattr(pl, "browser_get", fake_get)
+    listing = {"url": "https://x/api", "url_from": {"page": "https://x/page", "regex": r'"nonce":"([a-f0-9]{10})"'},
+               "form": {"a": "1"}, "headers": {"Wp-Nonce": "{found}", "Accept": "application/json"}}
+    url, form, body, headers = pl._discover(listing)
+    assert headers == {"Wp-Nonce": "0e95c9a0a1", "Accept": "application/json"}
+    assert seen["page_headers"] == {"Accept": "application/json"}
+    assert url == "https://x/api" and form == {"a": "1"}

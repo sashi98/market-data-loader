@@ -32,7 +32,7 @@
 #            adds no new file.
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
 # link -- a regex (str.format template: write regex braces doubled, e.g. \d{{1,2}}) every candidate must match.
-# FIELDS: {month}="october", {Month}="October", {mon}="oct", {Mon}="Oct", {fy}="2026-27" (Indian financial year), {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
+# FIELDS: {month}="october", {Month}="October", {mon}="oct", {Mon}="Oct", {fy}="2026-27" (Indian financial year), {fyfull}="2026-2027", {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
 #         leading zero).
 #
 # Checked from Sashikant's browser on 28-Nov-2026 (Sep- and Oct-2026 files):
@@ -157,6 +157,11 @@
 #           one .xlsx per scheme (45) in a folder per month-end, link without extension: ".../-/media/files/attachments/
 #           india/mutual-funds/portfolios/document-30112026/hsbc-small-cap-fund-30-nov-2026" (text "HSBC Small Cap Fund 30
 #           November 2026"); the file is an .xlsx (read by content).
+#   Navi (22-Dec-2026) -- WordPress: Downloads -> Portfolio -> Monthly -> year / month: POST form financial_year=2026-2027
+#           & value=November & category=884 & type=Monthly & order=DESC to /wp-json/nv/v1/documents with a Wp-Nonce header
+#           (the page's WordPress nonce); JSON {success, data: [{title, url}]}, one .xlsx per scheme (19 for Nov-2026) on
+#           public-assets.prod.navi-tech.in, title "Navi Flexi Cap Fund 1st &#8211; 30th November 2026". The fallback
+#           sends no nonce, in case the page's nonce cannot be found.
 #   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
 #           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
 #           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
@@ -653,6 +658,35 @@ SOURCES = [
         },
         "link": r"^{Month} {year}$",
     },
+    {
+        "amc": "Navi Mutual Fund",
+        "listing": {
+            "url": "https://navi.com/wp-json/nv/v1/documents",
+            "url_from": {"page": "https://navi.com/mutual-fund/downloads/portfolio/",
+                         "regex": r'(?i)nonce\\?["\']?\s*[:=]\s*\\?["\']([a-f0-9]{{10}})\\?["\']'},
+            "method": "POST",
+            "form": {"financial_year": "{fyfull}", "value": "{Month}", "category": "884", "type": "Monthly", "order": "DESC"},
+            "headers": {"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+                        "Origin": "https://navi.com", "Referer": "https://navi.com/mutual-fund/downloads/portfolio/",
+                        "Wp-Nonce": "{{found}}"},
+            "parse": "json_files",
+            "files": ["data"],
+            "title": ["title"],
+            "url_key": ["url"],
+            "fallback": {
+                "url": "https://navi.com/wp-json/nv/v1/documents",
+                "method": "POST",
+                "form": {"financial_year": "{fyfull}", "value": "{Month}", "category": "884", "type": "Monthly", "order": "DESC"},
+                "headers": {"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+                            "Origin": "https://navi.com", "Referer": "https://navi.com/mutual-fund/downloads/portfolio/"},
+                "parse": "json_files",
+                "files": ["data"],
+                "title": ["title"],
+                "url_key": ["url"],
+            },
+        },
+        "link": r"^Navi .+[ _]1st .+ \d{{1,2}}(st|nd|rd|th)? {Month},? {year}$",   # "...Index Fund_1st &#8211; 30th ..." too
+    },
 ]
 
 
@@ -661,7 +695,9 @@ def fields(month_end):
             "mon": month_end.strftime("%b").lower(), "year": str(month_end.year), "yy": f"{month_end.year % 100:02d}", "mm": f"{month_end.month:02d}",
             "m": str(month_end.month), "Mon": month_end.strftime("%b"),
             "fy": (f"{month_end.year}-{(month_end.year + 1) % 100:02d}" if month_end.month >= 4
-                   else f"{month_end.year - 1}-{month_end.year % 100:02d}")}
+                   else f"{month_end.year - 1}-{month_end.year % 100:02d}"),
+            "fyfull": (f"{month_end.year}-{month_end.year + 1}" if month_end.month >= 4
+                       else f"{month_end.year - 1}-{month_end.year}")}
 
 
 def fill(template, month_end):
