@@ -911,3 +911,38 @@ def test_choice_report_date_listing():
     assert sorted(pl.find_files(listing, body, me, pattern)) == [
         "https://doc.choicemf.com/portfolio-reports/1796712315-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Nifty-50.xlsx",
         "https://doc.choicemf.com/portfolio-reports/1796725688-Choice_Mutual_Fund_Monthly_Portfolio_Report_November_2026_Large_Midcap_Fund.xlsx"]
+
+
+def _files_of(amc, body, me=date(2026, 11, 30)):
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == amc)
+    return pl.find_files(ps.fill(src["listing"], me), body, me, ps.link_pattern(src, me))
+
+
+def test_abakkus_month_end_title():
+    """Abakkus (22-Dec-2026): titles are month-end dates; a mid-month (fortnightly) title is not the month's file."""
+    body = ('x\\"title\\":\\"November 30, 2026\\",\\"downloadUrl\\":null,\\"downloadMedia\\":{\\"id\\":1475,\\"name\\":\\"a.xls\\",'
+            '\\"url\\":\\"/uploads/Final_Monthly_Portfolio_30_Nov_5ce44bf36a.xls\\"}},{\\"title\\":\\"November 15, 2026\\",'
+            '\\"downloadUrl\\":null,\\"downloadMedia\\":{\\"id\\":2,\\"url\\":\\"/uploads/Fortnightly_15_Nov.xls\\"}},'
+            '{\\"title\\":\\"November 30, 2026\\",\\"downloadUrl\\":null,\\"downloadMedia\\":{\\"id\\":3,'
+            '\\"url\\":\\"/uploads/Nov_30_2026_ff2c43f339.xls\\"}}').encode()   # the daily file of the same date
+    assert _files_of("Abakkus Mutual Fund", body) == ["https://www.abakkusmf.com/uploads/Final_Monthly_Portfolio_30_Nov_5ce44bf36a.xls"]
+
+
+def test_carnelian_heading_then_link():
+    """Carnelian (22-Dec-2026): the <h3> heading names scheme and month; the file name is free text."""
+    body = ('<h3 class="h">Monthly_Portfolio_Carnelian Liquid Fund_October 2026</h3><p>x</p><a download="" href="/api/documents/file/a.xlsx?prefix=documents%2Fa">'
+            '<h3 class="h">Monthly_Portfolio_Carnelian Small Cap Fund_November 2026</h3><p>x</p><a download="" '
+            'href="/api/documents/file/Carnelian%20Small%20Cap%20Fund%20monthly%20portfolio%20Novemeber%2026.xlsx?prefix=documents%2Fb">').encode()
+    assert _files_of("Carnelian Mutual Fund", body) == [
+        "https://carnelianmf.com/api/documents/file/Carnelian%20Small%20Cap%20Fund%20monthly%20portfolio%20Novemeber%2026.xlsx?prefix=documents%2Fb"]
+
+
+def test_alphagrep_month_in_file_name():
+    """AlphaGrep (22-Dec-2026): titles have no year ("November Report"); the file name has month and year."""
+    import json
+    body = json.dumps({"data": [
+        {"title": "November Report", "file": {"url": "/uploads/Alpha_Grep_Mutual_Fund_Flexi_Cap_Fund_Monthly_Portfolio_Report_Nov_2026_042fd96a29.xls"}},
+        {"title": "October Report", "file": {"url": "/uploads/October_2026_f0f15b88df.xls"}}]}).encode()
+    assert _files_of("AlphaGrep Mutual Fund", body) == [
+        "https://cmsweb.alphagrepmf.ai/uploads/Alpha_Grep_Mutual_Fund_Flexi_Cap_Fund_Monthly_Portfolio_Report_Nov_2026_042fd96a29.xls"]

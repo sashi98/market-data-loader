@@ -33,7 +33,7 @@
 #            adds no new file.
 # A file can be an .xlsx (whatever its name), a .zip of workbooks, or an old .xls -- portfolio_parser.parse_any.
 # link -- a regex (str.format template: write regex braces doubled, e.g. \d{{1,2}}) every candidate must match.
-# FIELDS: {month}="october", {Month}="October", {mon}="oct", {Mon}="Oct", {fy}="2026-27" (Indian financial year), {fyfull}="2026-2027", {year}="2026", {yy}="26", {mm}="10", {m}="10" (no
+# FIELDS: {month}="october", {Month}="October", {mon}="oct", {Mon}="Oct", {fy}="2026-27" (Indian financial year), {fyfull}="2026-2027", {year}="2026", {d}="31" (month-end day), {yy}="26", {mm}="10", {m}="10" (no
 #         leading zero).
 #
 # Checked from Sashikant's browser on 28-Nov-2026 (Sep- and Oct-2026 files):
@@ -172,6 +172,16 @@
 #           financial_year, file_path "portfolio-reports/<upload time>-Choice_..._November_2026_Large_Midcap_Fund.xlsx"}]}];
 #           files on doc.choicemf.com. One .xlsx per scheme (5 in Nov-2026; Gold ETF and Overnight hold no stocks). File
 #           names change form month to month, so the report date is matched.
+#   Abakkus (22-Dec-2026) -- Strapi site: the statutory-disclosures page's own HTML embeds every document as escaped
+#           JSON, monthly portfolios titled "November 30, 2026" with downloadMedia.url "/uploads/<name>_<hash>.xls"; the file
+#           names change form every month (Final_Monthly_Portfolio_30_Nov, Abakkus_MF_October_31_2026, ...), so the title
+#           (month-end date) is matched. One workbook a month.
+#   Carnelian (22-Dec-2026) -- the statutory-disclosures page lists the latest files: <h3>Monthly_Portfolio_Carnelian Small
+#           Cap Fund_November 2026</h3> then <a download href="/api/documents/file/<name>.xlsx?prefix=documents/...">; file
+#           names are free text ("...monthly portfolio Novemeber 26.xlsx"), so the heading is matched. Latest month only.
+#   AlphaGrep (22-Dec-2026) -- Strapi CMS: GET cmsweb.alphagrepmf.ai/api/portfolios?populate=* -- titles have no year
+#           ("November Report"), but every file name carries month and year ("..._Report_Nov_2026_<hash>.xls",
+#           "October_2026_<hash>.xls"), relative "/uploads/..." on cmsweb. One .xls per scheme (3).
 #   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
 #           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
 #           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
@@ -728,13 +738,49 @@ SOURCES = [
         },
         "link": r"^{year}-{mm}-\d{{2}}$",
     },
+    {
+        "amc": "Abakkus Mutual Fund",
+        "listing": {
+            "url": "https://www.abakkusmf.com/statutory-disclosures.html",
+            "method": "GET",
+            "parse": "regex",
+            "pairs": r'"title":"([^"]+)","downloadUrl":(?:null|"[^"]*"),"downloadMedia":\{{(?:(?!"title")[\s\S])*?"url":"((?!/uploads/[A-Za-z]{{3}}_\d{{1,2}}_\d{{4}}_)[^"]+)"',
+            "base": "https://www.abakkusmf.com/",   # daily portfolios ("/uploads/Nov_30_2026_<hash>.xls") share the title
+        },
+        "link": r"^{Month} {d},? {year}$",
+    },
+    {
+        "amc": "Carnelian Mutual Fund",
+        "listing": {
+            "url": "https://carnelianmf.com/statutory-disclosures",
+            "method": "GET",
+            "parse": "regex",
+            "pairs": r'<h3[^>]*>(Monthly_Portfolio_[^<]+)</h3>(?:(?!<h3)[\s\S]){{0,800}}?<a download="" href="([^"]+)"',
+            "base": "https://carnelianmf.com/",
+        },
+        "link": r"^Monthly_Portfolio_.+_{Month} {year}$",
+    },
+    {
+        "amc": "AlphaGrep Mutual Fund",
+        "listing": {
+            "url": "https://cmsweb.alphagrepmf.ai/api/portfolios?populate=*&sort[0]=createdAt:desc&pagination[pageSize]=100",
+            "method": "GET",
+            "headers": {"Accept": "application/json", "Origin": "https://www.alphagrepmf.ai", "Referer": "https://www.alphagrepmf.ai/"},
+            "parse": "json_files",
+            "files": ["data"],
+            "title": ["file", "url"],
+            "url_key": ["file", "url"],
+            "url_prefix": "https://cmsweb.alphagrepmf.ai",
+        },
+        "link": r"[/_]({Month}|{Mon})_{year}_[0-9a-f]+\.xlsx?$",
+    },
 ]
 
 
 def fields(month_end):
     return {"month": month_end.strftime("%B").lower(), "Month": month_end.strftime("%B"),
             "mon": month_end.strftime("%b").lower(), "year": str(month_end.year), "yy": f"{month_end.year % 100:02d}", "mm": f"{month_end.month:02d}",
-            "m": str(month_end.month), "Mon": month_end.strftime("%b"),
+            "m": str(month_end.month), "Mon": month_end.strftime("%b"), "d": str(month_end.day),
             "fy": (f"{month_end.year}-{(month_end.year + 1) % 100:02d}" if month_end.month >= 4
                    else f"{month_end.year - 1}-{month_end.year % 100:02d}"),
             "fyfull": (f"{month_end.year}-{month_end.year + 1}" if month_end.month >= 4
