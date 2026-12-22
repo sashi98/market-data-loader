@@ -878,3 +878,14 @@ def test_discover_puts_found_into_headers(monkeypatch):
     assert headers == {"Wp-Nonce": "0e95c9a0a1", "Accept": "application/json"}
     assert seen["page_headers"] == {"Accept": "application/json"}
     assert url == "https://x/api" and form == {"a": "1"}
+
+
+def test_bank_of_india_relative_file_paths():
+    """Bank of India (22-Dec-2026): GetDocuments may give the workbook as a relative path; "relative" joins it to the site."""
+    from core.mutual_funds import portfolio_loader as pl
+    src = next(s for s in ps.SOURCES if s["amc"] == "Bank of India Mutual Fund")
+    me = date(2026, 11, 30)
+    listing, pattern = ps.fill(src["listing"], me), ps.link_pattern(src, me)
+    body = (b'{"d":"[{\\"Title\\":\\"MONTHLY-PORTFOLIO - 30-NOVEMBER-2026\\",\\"Url\\":\\"\\/Uploads\\/'
+            b'monthly-portfolio---30-november-2026.xlsx\\"},{\\"Url\\":\\"\\/Uploads\\/monthly-portfolio---31-october-2026.xlsx\\"}]"}')
+    assert pl.find_files(listing, body, me, pattern) == ["https://www.boimf.in/Uploads/monthly-portfolio---30-november-2026.xlsx"]

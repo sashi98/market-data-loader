@@ -22,6 +22,7 @@ from core.mutual_funds import persistence as mfdb
 logger = logging.getLogger("mf_portfolio_loader")
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
 _ANY_URL = re.compile(r"""https?://[^\s"'<>\\]+?\.(?:xlsx|xlsm|xls|zip)(?=[\s"'<>\\?#]|$)""", re.I)
+_ANY_PATH = re.compile(r'["\'=>]\s*((?!https?:)[^"\'<>\\\r\n]+?\.(?:xlsx|xls|zip))(?=["\'<\\\s?#])', re.I)
 _HREF = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
 _ANCHOR = re.compile(r"""<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", re.I | re.S)
 
@@ -94,7 +95,11 @@ def find_files(listing, body, month_end, pattern):
     if listing["parse"] == "urls":   # file URLs anywhere in the page text, e.g. inside embedded JSON (Tata)
         text = body.decode("utf-8", errors="replace").replace("\\/", "/")
         out = []
-        for url in _ANY_URL.findall(text):
+        found = _ANY_URL.findall(text)
+        if listing.get("relative"):   # also quoted relative paths ending .xlsx / .xls / .zip, joined to the base (Bank of India)
+            base = listing.get("base") or listing["url"]
+            found += [urljoin(base, quote(p.strip(), safe="/:%?=&")) for p in _ANY_PATH.findall(text)]
+        for url in found:
             if pattern.search(unquote(url)) and url not in out:
                 out.append(url)
         return out

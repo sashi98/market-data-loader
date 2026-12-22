@@ -11,6 +11,7 @@
 #                       one file's name and download URL (matched on the title).
 #   parse "urls":       every absolute .xlsx / .xls / .zip URL anywhere in the answer's text (e.g. inside embedded
 #                       JSON, escaped slashes included), matched on its URL-decoded URL.
+#   "relative": True (parse "urls") -- also quoted relative paths ending .xlsx / .xls / .zip, joined to "base" (Bank of India);
 #   parse "next_data":  the answer is a Next.js page; its embedded __NEXT_DATA__ JSON is read like "json_files".
 #   "headers": extra request headers; "fallback": a second listing tried when the first fails or finds no file;
 #   "url_prefix": put before a relative file URL of a JSON listing (spaces etc. are %-encoded);
@@ -162,6 +163,10 @@
 #           (the page's WordPress nonce); JSON {success, data: [{title, url}]}, one .xlsx per scheme (19 for Nov-2026) on
 #           public-assets.prod.navi-tech.in, title "Navi Flexi Cap Fund 1st &#8211; 30th November 2026". The fallback
 #           sends no nonce, in case the page's nonce cannot be found.
+#   Bank of India (22-Dec-2026) -- Investor Corner -> MONTHLY PORTFOLIO tab: POST JSON {pagno: 0, category: null, fromDate:
+#           null, toDate: null, LibraryName: "InvestorCorner", folderName: "MONTHLY PORTFOLIO", CategoryValue: "no"} to
+#           /AjaxService.asmx/GetDocuments (no cookie); newest first, 10 a page, titles "MONTHLY-PORTFOLIO - 30-NOVEMBER-2026"
+#           (Sep: "30-SEP-2026"), one workbook a month ("monthly-portfolio---30-november-2026.xlsx").
 #   quant (20-Dec-2026) -- Statutory Disclosures -> MONTHLY PORTFOLIO -> year: ASP.NET page method POST
 #           /statutorydisclosures.aspx/displaydisclouser body {id:'2026',cat:'MONTHLY PORTFOLIO'} (from Sashikant's DevTools)
 #           answers {"d": "<html>"} with one .xlsx a month for all schemes, link text "November 2026" ->
@@ -686,6 +691,21 @@ SOURCES = [
             },
         },
         "link": r"^Navi .+[ _]1st .+ \d{{1,2}}(st|nd|rd|th)? {Month},? {year}$",   # "...Index Fund_1st &#8211; 30th ..." too
+    },
+    {
+        "amc": "Bank of India Mutual Fund",
+        "listing": {
+            "url": "https://www.boimf.in/AjaxService.asmx/GetDocuments",
+            "method": "POST",
+            "json": {"pagno": 0, "category": None, "fromDate": None, "toDate": None, "LibraryName": "InvestorCorner",
+                     "folderName": "MONTHLY PORTFOLIO", "CategoryValue": "no"},
+            "headers": {"Accept": "*/*", "X-Requested-With": "XMLHttpRequest", "Origin": "https://www.boimf.in",
+                        "Referer": "https://www.boimf.in/investor-corner"},
+            "parse": "urls",
+            "relative": True,
+            "base": "https://www.boimf.in/",
+        },
+        "link": r"monthly[-_ ]*portfolio[-_ ]*\d{{1,2}}[-_ ]*({month}|{mon})[-_ ]*{year}[^/]*\.(xlsx?|zip)$",
     },
 ]
 
