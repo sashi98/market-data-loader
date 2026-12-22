@@ -148,14 +148,16 @@ def _public_token(spec):
 
 def _discover(listing):
     """The listing request when a part of it must first be read off a page: GET url_from["page"], take
-    url_from["regex"]'s first group and put it wherever the URL, form or body has "{found}" -- Sundaram's AjaxPro
-    address carries a build hash that changes with every release of their site; Bajaj's WordPress listing needs the
-    page's nonce (bajajDownloads.nonce)."""
+    url_from["regex"]'s first group and put it wherever the URL, form, body or a header has "{found}" -- Sundaram's
+    AjaxPro address carries a build hash that changes with every release of their site; Bajaj's WordPress listing needs
+    the page's nonce (bajajDownloads.nonce); Navi's sends its nonce in a Wp-Nonce header."""
     spec = listing.get("url_from")
     url, form, body = listing["url"], listing.get("form"), listing.get("body")
+    headers = dict(listing.get("headers") or {})
     if not spec:
-        return url, form, body
-    r = browser_get(spec["page"], headers=dict(listing.get("headers") or {}), timeout=(15, 60))
+        return url, form, body, headers
+    page_headers = {k: v for k, v in headers.items() if "{found" not in str(v)}
+    r = browser_get(spec["page"], headers=page_headers, timeout=(15, 60))
     m = re.search(spec["regex"], r.content.decode("utf-8", errors="replace")) if r.status_code == 200 else None
     if not m:
         raise RuntimeError(f"could not find {spec['regex']!r} on {spec['page']} (HTTP {r.status_code})")
@@ -165,13 +167,13 @@ def _discover(listing):
         for i in range(len(m.groups()), 1, -1):
             v = v.replace("{found%d}" % i, m.group(i) or "")
         return v.replace("{found}", m.group(1))
-    return put(url), ({k: put(v) for k, v in form.items()} if isinstance(form, dict) else form), put(body)
+    return (put(url), ({k: put(v) for k, v in form.items()} if isinstance(form, dict) else form), put(body),
+            {k: put(v) for k, v in headers.items()})
 
 
 def _read_listing(listing):
     def once():
-        url, form, body = _discover(listing)
-        headers = dict(listing.get("headers") or {})
+        url, form, body, headers = _discover(listing)
         if listing.get("token"):
             headers[listing["token"].get("header", "Authorization")] = _public_token(listing["token"])
         if listing.get("method", "GET").upper() == "POST":
