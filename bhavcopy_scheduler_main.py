@@ -223,6 +223,7 @@ from core.corporate_actions.corporate_actions_persistence import (
     earliest_unrecovered_failure, CorporateActionsPersistenceError,
 )
 from core.bcs_signal import notify_cycle_finished  # TMT-MDL-US-0007: tells the MF scheduler BCS is done
+from core.scan_snapshot import scan_snapshot  # TMT-US-0055: STEP 9, the scanners' latest-indicators snapshot
 from core import auth_client
 from runners.price_actions import (
     bhav_copy_d_unadjusted_price_runner, corporate_actions_runner,
@@ -769,6 +770,49 @@ def _run_indicator(env_values, indicator_id, start_date, end_date):
     return bool(completed_cleanly)
 
 
+def _scan_snapshot_stale(env_values):
+    """
+    TMT-US-0055 -- True when the scanners' snapshot is missing or not of the latest loaded dates (e.g. the first
+    night after deploy, or STEP 9 failed last time), so a cycle with nothing else to do still rebuilds it.
+    False when it cannot tell or the tables do not exist yet (tmt not deployed) -- never blocks a cycle.
+    """
+    try:
+        conn = get_connection(env_values)
+        try:
+            return scan_snapshot.is_stale(conn)
+        finally:
+            conn.close()
+    except (DbConnectionError, scan_snapshot.ScanSnapshotError) as e:
+        logger.warning(f"  Could not check the scan snapshot ({e}) -- not rebuilding it this attempt.")
+        return False
+
+
+def _run_scan_snapshot(env_values):
+    """
+    STEP 9 -- Scan Snapshot (TMT-US-0055). Fills scan_latest_values / scan_latest_values_metadata from the data
+    this cycle just finished, so tmt's scanners read one table for today's values instead of 14 history joins.
+    Only BCS fills these tables (Sashikant, 26-Dec-2026). Returns True when built (or skipped because the tables
+    do not exist yet); False when it failed -- the cycle is then left open and retried in
+    CHECK_INTERVAL_SECONDS, which only rebuilds the snapshot since everything else is already up to date.
+    Until then tmt scans with its live query (slower, never stale).
+    """
+    logger.info("\nSTEP 9 -- Scan Snapshot")
+    try:
+        conn = get_connection(env_values)
+        try:
+            scan_snapshot.build(conn)
+        finally:
+            conn.close()
+        return True
+    except (DbConnectionError, scan_snapshot.ScanSnapshotError) as e:
+        if getattr(e, "missing_tables", False):
+            logger.warning(f"  Scan snapshot tables do not exist yet (tmt Liquibase 043 not deployed) -- skipped: {e}")
+            return True
+        logger.error(f"  [FAILED] Scan snapshot not built: {e} -- the cycle is left open and retried in "
+                     f"{CHECK_INTERVAL_SECONDS // 60} min; scanners use their live query until then.")
+        return False
+
+
 def print_summary(cycle_summary, activated_indicators, elapsed_seconds):
     """STEP 10 -- Summary Printer."""
     logger.info("\n" + "=" * 60)
@@ -984,6 +1028,11 @@ def check_and_process(env_values):
     has_real_work = any(gap.values()) or indicators_pending
 
     if not has_real_work:
+        # TMT-US-0055: the snapshot alone (first night after deploy, or STEP 9 failed last attempt) -- one
+        # transaction, scans keep the previous rows until it commits, so no maintenance mode needed.
+        if _scan_snapshot_stale(env_values):
+            logger.info("  Nothing else to process this cycle -- only the scan snapshot is out of date.")
+            return _run_scan_snapshot(env_values)
         logger.info("  Nothing to process this cycle -- every exchange is already up to date and no indicator "
                      "is stale. Skipping maintenance mode entirely (no upserts needed).")
         return True
@@ -1011,6 +1060,7 @@ def check_and_process(env_values):
     # CRITICAL: this finally block is what guarantees maintenance mode
     # never stays stuck on.
     failed_indicators = []   # TMT-MDL-BUG-0017
+    snapshot_ok = True       # TMT-US-0055: STEP 9
     try:
         download_dir = env_values["DATA_MARKET_DATA_LOADER_BHAV_COPY_DOWNLOAD_DIR"]
 
@@ -1145,6 +1195,11 @@ def check_and_process(env_values):
                     if not future.result():
                         failed_indicators.append(indicator_id)
 
+        # STEP 9 -- Scan Snapshot (TMT-US-0055), once the indicators are all done; an indicator that failed
+        # leaves the cycle open anyway, and the retry builds the snapshot after it.
+        if not failed_indicators:
+            snapshot_ok = _run_scan_snapshot(env_values)
+
         cycle_summary = {
             "ceiling_date": ceiling_date,
             "latest_trade_date": latest_trade_date,
@@ -1162,8 +1217,9 @@ def check_and_process(env_values):
         else:
             logger.error("  [FAILED] Could not clear maintenance status -- the next cycle attempt will clear it "
                          "first (before logging in); until then every user sees the maintenance banner.")
-    # TMT-MDL-BUG-0017: an indicator that failed leaves the cycle open (retried within the same window)
-    return not failed_indicators
+    # TMT-MDL-BUG-0017: an indicator that failed leaves the cycle open (retried within the same window);
+    # TMT-US-0055: so does a scan snapshot that failed (the retry only rebuilds the snapshot)
+    return not failed_indicators and snapshot_ok
 
 
 def _stock_universe_ready(env_values):
